@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, validateNeonAuthBaseUrl } from '../lib/neon-auth.mjs';
+import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie, validateNeonAuthBaseUrl } from '../lib/neon-auth.mjs';
 
 test('Neon Auth endpoint stays under the configured HTTPS auth path', () => {
   const url = neonAuthEndpoint('https://ep-main.neonauth.us-east-2.aws.neon.tech/neondb/auth', 'sign-in/email', '?returnTo=%2F');
@@ -23,4 +23,9 @@ test('Neon Auth session parsing accepts valid identities and rejects incomplete 
 test('Neon Auth cookies can be proxied as same-origin cookies without upstream domains', () => {
   assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/dbname/auth; Domain=auth.neon.tech; HttpOnly; Secure'), 'neon.session=x; HttpOnly; Secure; Path=/');
   assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/; HttpOnly'), 'neon.session=x; HttpOnly; Path=/');
+});
+
+test('Neon Auth requests do not forward the app session cookie', () => {
+  assert.equal(stripApplicationSessionCookie('neon.session=x; crewos_session=private; theme=dark'), 'neon.session=x; theme=dark');
+  assert.equal(stripApplicationSessionCookie('crewos_session=private'), '');
 });

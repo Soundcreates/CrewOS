@@ -20,7 +20,7 @@ Open `http://127.0.0.1:4173`, choose **Create workspace**, and create the owner 
 | `SOLARI_API_KEY` | No | Required only for real browser, sandbox, or desktop sessions and Solari-backed simulation actions. |
 | Atlassian OAuth app and Jira account/project | No | Needed only for Jira integration; requires `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`, and `ATLASSIAN_OAUTH_REDIRECT_URI` on the server. The callback must end in `/oauth/jira/callback`; request `read:jira-work`, `write:jira-work`, and `offline_access`. Jira is not part of this demo. |
 | Pinecone index | No | Optional for vector memory at scale; requires `PINECONE_INDEX_HOST` and `PINECONE_API_KEY`. Local lexical search is available without it. |
-| PostgreSQL (`DATABASE_URL`) | No | Optional alternative database. PostgreSQL support has not passed live acceptance. |
+| Neon PostgreSQL (`DATABASE_URL`) | No | Production database; live branch acceptance has not yet passed. |
 
 For the reproducible, no-API-key version, leave OpenAI and Solari unconfigured. To use OpenAI, set `OPENAI_API_KEY` before starting the server or connect OpenAI in **Settings → Integrations** (the latter requires `APP_MASTER_KEY`). OpenAI-backed text is model-generated and may vary. This walkthrough uses manager-entered text and one policy-only simulation, so Solari is not required.
 

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run, transaction } from './lib/db.mjs';
-import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie } from './lib/neon-auth.mjs';
+import { APP_SESSION_COOKIE, neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie } from './lib/neon-auth.mjs';
 import { llmJson } from './lib/ai.mjs';
 import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
@@ -26,7 +26,6 @@ import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-s
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = resolve(ROOT, 'public');
 const mcpPostconditionVerifier = await loadMcpPostconditionVerifier(process.env.MCP_VERIFIER_MODULE, ROOT);
-const COOKIE = 'crewos_session';
 const NEON_AUTH_PROXY = '/api/auth/neon';
 const NEON_AUTH_ENABLED = Boolean(neonAuthBaseUrl);
 const MCP_PROTOCOL_VERSION = '2026-07-28';
@@ -64,7 +63,7 @@ function optionalTimestamp(value, name) {
   return new Date(value).toISOString();
 }
 function parseCookie(header = '') {
-  const token = parseNamedCookie(header, COOKIE);
+  const token = parseNamedCookie(header, APP_SESSION_COOKIE);
   return token ? decodeURIComponent(token) : null;
 }
 function parseNamedCookie(header = '', name) {
@@ -87,11 +86,12 @@ async function readRawBody(req, maxBytes = MAX_JSON_BYTES) {
   return Buffer.concat(chunks);
 }
 async function getNeonAuthSession(req, res) {
-  if (!NEON_AUTH_ENABLED || !req.headers.cookie) return null;
+  const cookies = stripApplicationSessionCookie(req.headers.cookie || '');
+  if (!NEON_AUTH_ENABLED || !cookies) return null;
   let response;
   try {
     response = await fetch(neonAuthEndpoint(neonAuthBaseUrl, 'get-session'), {
-      headers: { accept: 'application/json', cookie: req.headers.cookie, ...(req.headers.origin ? { origin: req.headers.origin } : {}) },
+      headers: { accept: 'application/json', cookie: cookies, ...(req.headers.origin ? { origin: req.headers.origin } : {}) },
       signal: AbortSignal.timeout(8000),
     });
   } catch {
@@ -158,7 +158,11 @@ async function proxyNeonAuth(req, res, url) {
   const headers = new Headers();
   for (const name of ['accept', 'content-type', 'cookie', 'origin', 'referer', 'user-agent']) {
     const value = req.headers[name];
-    if (value) headers.set(name, value);
+    if (!value) continue;
+    if (name === 'cookie') {
+      const cookies = stripApplicationSessionCookie(value);
+      if (cookies) headers.set(name, cookies);
+    } else headers.set(name, value);
   }
   let upstream;
   try {
@@ -214,7 +218,7 @@ function requireRole(context, role) {
 }
 function cookieHeader(token, maxAge = SESSION_DAYS * 86400, req) {
   const secure = process.env.COOKIE_SECURE === 'true' || Boolean(req?.socket?.encrypted);
-  return `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+  return `${APP_SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 function sameOrigin(req, origin) {
   try {
