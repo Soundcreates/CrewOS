@@ -64,6 +64,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Add the report’s employee/task success percentage to the overview dashboard; implementation is syntax-checked, with runtime acceptance pending.
 - [x] Complete manager-only add/edit/delete, drag, and resize controls for office rooms and desks; implementation is syntax-checked, with runtime acceptance pending.
 - [x] Close the simulation code gaps for applied initial state/events, deterministic rubric scoring, and reproducible suite versions.
+- [x] Extract probation rubric decision matching into a typed helper and fail closed on negated criteria such as “not ALLOW”; tests cover the $1,000 refund escalation at the $500 approval limit.
 - [x] Add memory source verification and authority-aware retrieval ranking; typed document/workflow/meeting claims are checked against org-scoped records.
 - [x] Add org-scoped coworker relationship persistence with manager-only CRUD and directory display.
 - [x] Include L5 coworker profiles and relationship summaries in task context lookup; retrieval quality still needs runtime validation.
@@ -84,7 +85,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Measure Solari launch timing at environment/browser/sandbox creation instead of including later page or command execution.
 - [x] Add a configured Solari browser-interaction exercise alongside the existing Jira API tool to the demo guide; execution still needs Solari/Jira setup.
 - [x] Persist verified workflow step results alongside the resume cursor so a recovered worker preserves prior evidence in the completed result.
-- [x] Add focused policy, transaction, refund-precision, memory provenance, workflow recovery, meeting assignment, Solari usage response, external MCP schema/DNS-guard/dispatch-blocking, and EmployeeSpec contract tests.
+- [x] Add focused policy, transaction, refund-precision, memory provenance, workflow recovery, meeting assignment, Solari usage response, external MCP schema/DNS-guard/dispatch-blocking, simulation rubric, and EmployeeSpec contract tests.
 - [ ] Add/run end-to-end and concurrency checks when services are available.
 - [x] Add a guarded concurrent-workflow acceptance harness using only the internal simulated refund tool; the live concurrency run has not been performed.
 - [x] Add a reproducible hire-through-meeting manual demo guide; the source report references an MVP demo section but does not define its scenario.
@@ -101,4 +102,4 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [ ] Run the report-required local and live acceptance checks when the required services and credentials are available.
 - [ ] Audit every deliverable against the report; capture live runtime and build evidence.
 
-Production selects Neon PostgreSQL through `DATABASE_URL` and Neon Managed Better Auth through `NEON_AUTH_BASE_URL`; local development selects SQLite and local password auth by default. The latest full local run passed 40 Node tests and the separate DOCX extraction test; JavaScript syntax and diff checks pass. The app has not been started or browser-tested, and live Neon sign-up, sign-in, session, invitation, and database acceptance remain open. Live Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance also remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.
+Production selects Neon PostgreSQL through `DATABASE_URL` and Neon Managed Better Auth through `NEON_AUTH_BASE_URL`; local development selects SQLite and local password auth by default. The latest full local run passed 43 Node tests plus the separate DOCX extraction test; JavaScript syntax, TypeScript/Vite production builds, and diff checks pass. The app has not been started or browser-tested, and live Neon sign-up, sign-in, session, invitation, and database acceptance remain open. Live Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance also remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.

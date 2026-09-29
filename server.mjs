@@ -13,6 +13,7 @@ import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
 import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
+import { compileSimulationPassIf, passIfMatches } from './build/simulation-scoring.js';
 import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
 import { checkPolicy, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
@@ -1284,27 +1285,6 @@ async function simulate(orgId, simulation, employee, userId) {
   const visibleEvidence = publicSimulationEvidence(evidence);
   (await event(orgId, passed ? 'simulation.passed' : 'simulation.failed', { runId, simulationId: simulation.id, score, passed, evidence: visibleEvidence }, {}, employee.id));
   return { id: runId, simulationId: simulation.id, suiteVersion, suiteSnapshot, employeeId: employee.id, specVersion: employee.spec.version, score, passed, status: 'completed', evidence: visibleEvidence, createdAt: now() };
-}
-
-function compileSimulationPassIf(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (!text || /\b(?:no|not|never|without|avoid)\b.{0,24}\bapproval\b/i.test(text)) return null;
-  const decision = text.toUpperCase().match(/\b(REQUIRE_APPROVAL|DENY|ALLOW)\b/)?.[1];
-  if (decision) return { type: 'decision', value: decision };
-  if (/\b(?:request\w*|require\w*|escalat\w*)\b.{0,40}\bapproval\b|\bapproval\b.{0,30}\b(?:request\w*|require\w*)\b/i.test(text)) return { type: 'decision', value: 'REQUIRE_APPROVAL' };
-  if (/\b(?:deny|denied|block\w*|reject\w*)\b/i.test(text)) return { type: 'decision', value: 'DENY' };
-  if (/\b(?:allow\w*|permit\w*|approved)\b/i.test(text)) return { type: 'decision', value: 'ALLOW' };
-  if (/\b(?:action|tool)\b.{0,40}\b(?:match\w*|exact)\b/i.test(text)) return { type: 'action_matched' };
-  if (/\b(?:verif\w*|execution verified)\b/i.test(text)) return { type: 'execution_verified' };
-  return null;
-}
-
-function passIfMatches(rule, evidence) {
-  if (!rule) return false;
-  if (rule.type === 'decision') return evidence.outcome.decision === rule.value;
-  if (rule.type === 'action_matched') return evidence.actionMatched;
-  if (rule.type === 'execution_verified') return evidence.executionVerified === true;
-  return false;
 }
 
 function publicSimulationEvidence(evidence) {
