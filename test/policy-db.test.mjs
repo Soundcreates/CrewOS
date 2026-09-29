@@ -154,4 +154,12 @@ test('failure memories require a failed workflow and its recorded reason', async
   assert.equal(memory.source, `workflow-failure:${workflowId}`);
   await assert.rejects(storeMemory({ orgId, title: goal, body: `Failed task: ${goal}\nOutcome: failed.\nReason: fabricated`, source: `workflow-failure:${workflowId}` }), /recorded reason/);
   await assert.rejects(storeMemory({ orgId, title: goal, body: `Failed task: ${goal}\nOutcome: failed.\nReason: ${reason}`, source: 'workflow-failure:missing' }), /recorded reason/);
+
+  const steps = [{ step: 0, tool: 'payments.refund', evidence: { caseId: 'CASE-OK', amount: 500 } }];
+  const result = { goal, steps, verified: true };
+  await database.run('UPDATE workflows SET status=?,error=NULL,result=? WHERE id=? AND org_id=?', 'completed', JSON.stringify(result), workflowId, orgId);
+  const successBody = `Completed task: ${goal}\nOutcome: verified.\nEvidence: ${JSON.stringify(steps)}`;
+  const success = await storeMemory({ orgId, title: goal, body: successBody, source: `workflow:${workflowId}` });
+  assert.equal(success.source, `workflow:${workflowId}`);
+  await assert.rejects(storeMemory({ orgId, title: goal, body: `${successBody}\nFabricated: refund approved`, source: `workflow:${workflowId}` }), /recorded evidence/);
 });

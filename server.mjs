@@ -898,7 +898,7 @@ function queueWorkflow(orgId, workflowId) {
       (await event(orgId, 'workflow.failed', { error: reason.slice(0, 300) }, {}, workflow.employee_id, workflowId));
       try { await gradeFailedWorkflow(orgId, workflowId); }
       catch (gradeError) { await event(orgId, 'workflow.evaluation.failed', { reason: String(gradeError.message || 'Independent evaluation failed.').slice(0, 300) }, {}, null, workflowId).catch(() => {}); }
-      const attempted = (await all('SELECT tool,status FROM tool_runs WHERE org_id=? AND workflow_id=? ORDER BY created_at', orgId, workflowId)).map((step) => `${step.tool} (${step.status})`).join('; ').slice(0, 1500);
+      const attempted = (await all('SELECT tool,status FROM tool_runs WHERE org_id=? AND workflow_id=? ORDER BY created_at,id', orgId, workflowId)).map((step) => `${step.tool} (${step.status})`).join('; ').slice(0, 1500);
       await storeWorkflowOutcomeMemory(orgId, workflow.employee_id, workflowId, workflow.goal, 'failed', `Reason: ${reason.slice(0, 500)}${attempted ? `\nAttempted actions: ${attempted}` : ''}`);
     }
     await closeWorkflowBrowserSession(orgId, workflowId).catch(() => {});

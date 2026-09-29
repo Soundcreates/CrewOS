@@ -111,7 +111,7 @@ async function upsertVectors(index: VectorIndex, orgId: string, vectors: Array<{
   return pineconeRequest(index, '/vectors/upsert', { namespace: orgId, vectors });
 }
 
-async function validateKnownSource(orgId: string, source: string, body: string): Promise<void> {
+async function validateKnownSource(orgId: string, source: string, body: string, title: string): Promise<void> {
   if (source.startsWith('document:')) {
     const match = /^document:([^:]+):/.exec(source);
     const document = match && await get<{ extracted_text: string }>('SELECT extracted_text FROM documents WHERE id=? AND org_id=?', match[1], orgId);
@@ -120,16 +120,23 @@ async function validateKnownSource(orgId: string, source: string, body: string):
     const match = /^workflow-failure:([^:]+)$/.exec(source);
     const workflow = match && await get<{ status: string; error: string | null; goal: string }>('SELECT status,error,goal FROM workflows WHERE id=? AND org_id=?', match[1], orgId);
     const reason = String(workflow?.error || '').slice(0, 500);
-    if (!workflow || workflow.status !== 'failed' || !reason || !body.includes(`Failed task: ${workflow.goal}\nOutcome: failed.`) || !body.includes(`Reason: ${reason}`)) {
+    const attemptedRows = workflow && await all<{ tool: string; status: string }>('SELECT tool,status FROM tool_runs WHERE org_id=? AND workflow_id=? ORDER BY created_at,id', orgId, match![1]);
+    const attempted = (attemptedRows || []).map((step) => `${step.tool} (${step.status})`).join('; ').slice(0, 1500);
+    const expected = `Failed task: ${workflow?.goal || ''}\nOutcome: failed.\nReason: ${reason}${attempted ? `\nAttempted actions: ${attempted}` : ''}`.slice(0, 6000);
+    if (!workflow || workflow.status !== 'failed' || !reason || title !== workflow.goal.slice(0, 160) || body !== expected) {
       throw new Error('Failure memory requires a failed workflow with its recorded reason.');
     }
   } else if (source.startsWith('workflow:')) {
     const match = /^workflow:([^:]+)$/.exec(source);
-    const workflow = match && await get<{ status: string; result: string | null }>('SELECT status,result FROM workflows WHERE id=? AND org_id=?', match[1], orgId);
-    let result: { verified?: unknown } | null;
-    try { result = typeof workflow?.result === 'string' ? JSON.parse(workflow.result) as { verified?: unknown } : workflow?.result as { verified?: unknown } | null; }
+    const workflow = match && await get<{ status: string; goal: string; result: string | null }>('SELECT status,goal,result FROM workflows WHERE id=? AND org_id=?', match[1], orgId);
+    let result: { verified?: unknown; steps?: unknown[]; evaluation?: { score?: unknown; summary?: unknown } } | null;
+    try { result = typeof workflow?.result === 'string' ? JSON.parse(workflow.result) as typeof result : workflow?.result as typeof result; }
     catch { result = null; }
-    if (!workflow || workflow.status !== 'completed' || result?.verified !== true) throw new Error('Workflow memory requires a completed workflow with a verified result.');
+    const evaluation = result?.evaluation;
+    const evidence = Array.isArray(result?.steps) ? JSON.stringify(result.steps).slice(0, 5000) : '';
+    const details = `${evaluation ? `Independent score: ${evaluation.score}. ${evaluation.summary}\n` : ''}Evidence: ${evidence}`;
+    const expected = `Completed task: ${workflow?.goal || ''}\nOutcome: verified.\n${details}`.slice(0, 6000);
+    if (!workflow || workflow.status !== 'completed' || result?.verified !== true || !Array.isArray(result.steps) || title !== workflow.goal.slice(0, 160) || body !== expected) throw new Error('Workflow memory requires the completed task outcome and its recorded evidence.');
   } else if (source.startsWith('meeting:')) {
     const match = /^meeting:([^:]+)$/.exec(source);
     const meeting = match && await get<{ status: string }>('SELECT status FROM meetings WHERE id=? AND org_id=?', match[1], orgId);
@@ -159,7 +166,7 @@ export async function storeMemory({ orgId, employeeId = null, kind = 'episodic',
   const memory = { id: memoryId, orgId, employeeId, kind, title: String(title).trim().slice(0, 200), body: normalizedBody, source: String(source).trim().slice(0, 500), confidence: Math.max(0, Math.min(1, Number(confidence) || 0)), createdAt: timestamp };
   const index = vectorIndex();
   await transaction(async () => {
-    await validateKnownSource(orgId, memory.source, normalizedBody);
+    await validateKnownSource(orgId, memory.source, normalizedBody, memory.title);
     await run('INSERT INTO memories(id,org_id,employee_id,kind,title,body,source,confidence,embedding,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', memoryId, orgId, employeeId, kind, memory.title, normalizedBody, memory.source, memory.confidence, embedding && !index ? JSON.stringify(embedding) : null, timestamp);
   });
   if (embedding && index) {
