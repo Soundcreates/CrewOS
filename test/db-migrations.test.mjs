@@ -15,6 +15,7 @@ const migrationVersions = [
   'simulation-version-backfill',
   'neon-auth-user-link',
   'neon-signup-intents',
+  'meeting-worker-leases',
 ];
 
 function initializeDatabase(filename) {
@@ -132,6 +133,8 @@ test('legacy SQLite schema upgrades columns and snapshots existing simulation ru
     assert.ok(columns('employees').includes('profile_id'));
     assert.ok(columns('workflows').includes('worker_id'));
     assert.ok(columns('workflows').includes('lease_expires_at'));
+    assert.ok(columns('meetings').includes('meeting_worker_id'));
+    assert.ok(columns('meetings').includes('meeting_lease_expires_at'));
     assert.ok(columns('simulations').includes('version'));
     assert.ok(columns('simulation_runs').includes('suite_snapshot'));
     assert.ok(columns('tool_runs').includes('retry_at'));

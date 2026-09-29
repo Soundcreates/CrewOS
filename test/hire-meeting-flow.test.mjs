@@ -18,7 +18,7 @@ process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => { throw new Error(`Unexpected external request in offline acceptance test: ${String(input)}`); };
 const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase } = await import('../lib/db.mjs');
+const { closeDatabase, run: runDb } = await import('../lib/db.mjs');
 
 after(async () => {
   await closeDatabase();
@@ -244,16 +244,20 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(scheduled.statusCode, 201, scheduled.body);
   assert.equal(scheduled.json().status, 'scheduled');
 
+  const staleTimestamp = new Date(Date.now() - 120_000).toISOString();
+  await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'preparing', staleTimestamp, scheduled.json().id);
   const prepared = await request('POST', `/api/meetings/${scheduled.json().id}/prepare`, { cookie: ownerCookie, body: {} });
   assert.equal(prepared.statusCode, 200, prepared.body);
   assert.equal(prepared.json().briefs.length, 2);
   assert.ok(prepared.json().briefs.every((brief) => brief.brief.includes('Refund requests over $500')));
 
+  await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'discussing', staleTimestamp, scheduled.json().id);
   const discussion = await request('POST', `/api/meetings/${scheduled.json().id}/discuss`, { cookie: ownerCookie, body: {} });
   assert.equal(discussion.statusCode, 200, discussion.body);
   assert.equal(discussion.json().generated, 2);
   assert.equal(discussion.json().messages.length, 2);
 
+  await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'in_meeting', staleTimestamp, scheduled.json().id);
   const meetingRun = await request('POST', `/api/meetings/${scheduled.json().id}/run`, { cookie: ownerCookie, body: {} });
   assert.equal(meetingRun.statusCode, 200, meetingRun.body);
   assert.equal(meetingRun.json().positions.length, 2);

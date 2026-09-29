@@ -59,7 +59,7 @@ flowchart LR
 4. The executor routes approved calls to built-in providers. MCP connections can be registered and their tool schemas discovered. External MCP dispatch requires a trusted operator-provided ESM verifier (`MCP_VERIFIER_MODULE`), and its postcondition check runs after the result; absent, failed, or negative verification leaves the workflow unverified. The remote server's `readOnlyHint` is not trusted as verification. Verified completions and recorded terminal failures can become separately typed episodic memories.
 5. Events, tool runs, approvals, task status, simulation snapshots, and memory records are persisted in the database.
 
-The queue is implemented in this application, not Temporal. Workers poll the database, claim workflows with expiring leases, heartbeat while running, persist each verified step with the workflow cursor, and retry bounded safe steps. Concurrency is capped per server process. Browser objects for active workflows are held in a process-local map, so active browser work is not yet a stateless multi-host service.
+The queue is implemented in this application, not Temporal. Workers poll the database, claim workflows with expiring leases, heartbeat while running, persist each verified step with the workflow cursor, and retry bounded safe steps. Meeting preparation, discussion, and orchestration use per-operation leases too; expired work returns to a retryable meeting state. Concurrency is capped per server process. Browser objects for active workflows are held in a process-local map, so active browser work is not yet a stateless multi-host service.
 
 ### Persistence and integrations
 

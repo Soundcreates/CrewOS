@@ -895,6 +895,44 @@ async function refreshWorkflowLease(orgId, workflowId) {
 async function assertWorkflowLease(orgId, workflowId) {
   if (!(await refreshWorkflowLease(orgId, workflowId))) throw new HttpError(409, 'This task was claimed by another worker and will resume there.', 'workflow_lease_lost');
 }
+async function recoverStaleMeetingLease(orgId, meetingId) {
+  const timestamp = now();
+  const staleLegacyLease = new Date(Date.now() - workflowLeaseMs).toISOString();
+  return (await transaction(() => run(`UPDATE meetings SET status=CASE WHEN status='preparing' THEN 'scheduled' ELSE 'briefing' END,
+    meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=?
+    WHERE id=? AND org_id=? AND status IN ('preparing','discussing','in_meeting')
+    AND ((meeting_lease_expires_at IS NOT NULL AND meeting_lease_expires_at<=?)
+      OR (meeting_lease_expires_at IS NULL AND updated_at<=?))`, timestamp, meetingId, orgId, timestamp, staleLegacyLease))).changes === 1;
+}
+async function claimMeeting(orgId, meetingId, fromStatus, toStatus) {
+  const workerId = id('meeting_worker');
+  const timestamp = now();
+  const claimed = await run(`UPDATE meetings SET status=?,meeting_worker_id=?,meeting_lease_expires_at=?,updated_at=?
+    WHERE id=? AND org_id=? AND status=?`, toStatus, workerId, new Date(Date.now() + workflowLeaseMs).toISOString(), timestamp, meetingId, orgId, fromStatus);
+  return claimed.changes === 1 ? workerId : null;
+}
+async function refreshMeetingLease(orgId, meetingId, workerId) {
+  const result = await run('UPDATE meetings SET meeting_lease_expires_at=? WHERE id=? AND org_id=? AND status IN ("preparing","discussing","in_meeting") AND meeting_worker_id=?', new Date(Date.now() + workflowLeaseMs).toISOString(), meetingId, orgId, workerId);
+  return result.changes === 1;
+}
+async function assertMeetingLease(orgId, meetingId, workerId) {
+  if (!(await refreshMeetingLease(orgId, meetingId, workerId))) throw new HttpError(409, 'This meeting was claimed by another worker and will recover there.', 'meeting_lease_lost');
+}
+function startMeetingLeaseHeartbeat(orgId, meetingId, workerId) {
+  const heartbeat = setInterval(async () => {
+    try { if (!(await refreshMeetingLease(orgId, meetingId, workerId))) clearInterval(heartbeat); }
+    catch (error) { console.error('[CrewOS] meeting lease heartbeat failed:', error.message); }
+  }, workflowHeartbeatMs);
+  heartbeat.unref?.();
+  return () => clearInterval(heartbeat);
+}
+async function transitionMeetingLease(orgId, meetingId, workerId, status, decisions) {
+  const updatesDecisions = decisions !== undefined;
+  const result = await run(`UPDATE meetings SET status=?,${updatesDecisions ? 'decisions=?,' : ''}meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=?
+    WHERE id=? AND org_id=? AND status IN ('preparing','discussing','in_meeting') AND meeting_worker_id=?`,
+  ...(updatesDecisions ? [status, JSON.stringify(decisions)] : [status]), now(), meetingId, orgId, workerId);
+  return result.changes === 1;
+}
 function retryScheduledError() { return Object.assign(new Error('A retry has been scheduled for this safe, read-only step.'), { code: 'workflow_retry_scheduled' }); }
 async function scheduleToolRetry(orgId, userId, employeeId, workflowId, stepIndex, toolRun, reason, recovered = false) {
   const attemptCount = Number(toolRun.attempt_count) || 1;
@@ -2540,8 +2578,10 @@ async function handleRequest(req, res) {
   const prepareMeeting = pathMatch(path, /^\/api\/meetings\/([^/]+)\/prepare$/);
   if (prepareMeeting && method === 'POST') {
     requireRole(context, 'manager');
-    const meeting = (await get('SELECT * FROM meetings WHERE id=? AND org_id=?', prepareMeeting[0], org.id));
+    const meeting = await get('SELECT * FROM meetings WHERE id=? AND org_id=?', prepareMeeting[0], org.id);
     if (!meeting) throw new HttpError(404, 'Meeting not found.');
+    await recoverStaleMeetingLease(org.id, meeting.id);
+    Object.assign(meeting, await get('SELECT * FROM meetings WHERE id=? AND org_id=?', meeting.id, org.id));
     if (!['scheduled', 'briefing'].includes(meeting.status)) throw new HttpError(409, 'Only scheduled or prepared meetings can prepare briefs.');
     const agenda = parseJson(meeting.agenda, []);
     const participantIds = parseJson(meeting.participant_ids, []);
@@ -2549,8 +2589,9 @@ async function handleRequest(req, res) {
       const employee = await getEmployee(org.id, employeeId);
       if (employee.state === 'archived' || !employee.spec) throw new HttpError(409, 'Meeting participants must be unarchived and have an EmployeeSpec.');
     }
-    const claimed = await run('UPDATE meetings SET status="preparing",updated_at=? WHERE id=? AND org_id=? AND status=?', now(), meeting.id, org.id, meeting.status);
-    if (claimed.changes !== 1) throw new HttpError(409, 'This meeting is already being prepared or has moved on.');
+    const meetingWorkerId = await claimMeeting(org.id, meeting.id, meeting.status, 'preparing');
+    if (!meetingWorkerId) throw new HttpError(409, 'This meeting is already being prepared or has moved on.');
+    const stopHeartbeat = startMeetingLeaseHeartbeat(org.id, meeting.id, meetingWorkerId);
     try {
     const briefResults = await Promise.allSettled(participantIds.map(async (employeeId) => {
       const employee = (await getEmployee(org.id, employeeId));
@@ -2567,26 +2608,32 @@ async function handleRequest(req, res) {
       const allowed = new Set(memories.map((memory) => memory.id));
       const memoryIds = (Array.isArray(response.memoryIds) ? response.memoryIds : []).filter((memoryId) => allowed.has(memoryId));
       const briefId = id('brief');
-      (await run('INSERT INTO meeting_briefs(id,meeting_id,employee_id,brief,source_memory_ids,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(meeting_id,employee_id) DO UPDATE SET brief=excluded.brief,source_memory_ids=excluded.source_memory_ids,created_at=excluded.created_at', briefId, meeting.id, employeeId, cleanString(String(response.brief || fallback.brief), 'Brief', 8000), JSON.stringify(memoryIds), now()));
+      await transaction(async () => {
+        await assertMeetingLease(org.id, meeting.id, meetingWorkerId);
+        await run('INSERT INTO meeting_briefs(id,meeting_id,employee_id,brief,source_memory_ids,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(meeting_id,employee_id) DO UPDATE SET brief=excluded.brief,source_memory_ids=excluded.source_memory_ids,created_at=excluded.created_at', briefId, meeting.id, employeeId, cleanString(String(response.brief || fallback.brief), 'Brief', 8000), JSON.stringify(memoryIds), now());
+      });
       return { employeeId, name: employee.name, brief: String(response.brief || fallback.brief), memoryIds };
     }));
     const briefFailure = briefResults.find((result) => result.status === 'rejected');
     if (briefFailure) throw briefFailure.reason;
     const generatedBriefs = briefResults.map((result) => result.value);
-    const prepared = await run('UPDATE meetings SET status="briefing",updated_at=? WHERE id=? AND org_id=? AND status="preparing"', now(), meeting.id, org.id);
-    if (prepared.changes !== 1) throw new HttpError(409, 'Meeting preparation was interrupted. Refresh and try again.');
+    if (!(await transitionMeetingLease(org.id, meeting.id, meetingWorkerId, 'briefing'))) throw new HttpError(409, 'Meeting preparation was interrupted. Refresh and try again.');
     (await event(org.id, 'meeting.briefs.prepared', { meetingId: meeting.id, count: generatedBriefs.length }, context));
     return sendJson(res, 200, { meetingId: meeting.id, briefs: generatedBriefs });
     } catch (error) {
-      await run('UPDATE meetings SET status=?,updated_at=? WHERE id=? AND org_id=? AND status="preparing"', meeting.status, now(), meeting.id, org.id);
+      await transitionMeetingLease(org.id, meeting.id, meetingWorkerId, meeting.status);
       throw error;
+    } finally {
+      stopHeartbeat();
     }
   }
   const discussMeeting = pathMatch(path, /^\/api\/meetings\/([^/]+)\/discuss$/);
   if (discussMeeting && method === 'POST') {
     requireRole(context, 'manager');
-    const meeting = (await get('SELECT * FROM meetings WHERE id=? AND org_id=?', discussMeeting[0], org.id));
+    const meeting = await get('SELECT * FROM meetings WHERE id=? AND org_id=?', discussMeeting[0], org.id);
     if (!meeting) throw new HttpError(404, 'Meeting not found.');
+    await recoverStaleMeetingLease(org.id, meeting.id);
+    Object.assign(meeting, await get('SELECT * FROM meetings WHERE id=? AND org_id=?', meeting.id, org.id));
     if (meeting.status !== 'briefing') throw new HttpError(409, 'Prepare the meeting before starting its discussion.');
     const participants = parseJson(meeting.participant_ids, []);
     if (participants.length < 2) throw new HttpError(409, 'Pre-meeting discussion needs at least two AI employees.');
@@ -2597,8 +2644,9 @@ async function handleRequest(req, res) {
     const briefRows = (await all('SELECT employee_id,brief,source_memory_ids FROM meeting_briefs WHERE meeting_id=?', meeting.id));
     if (briefRows.length !== participants.length) throw new HttpError(409, 'Prepare a private brief for each participant first.');
     const briefs = new Map(briefRows.map((row) => [row.employee_id, { text: row.brief, memoryIds: parseJson(row.source_memory_ids, []) }]));
-    const claimed = await run('UPDATE meetings SET status="discussing",updated_at=? WHERE id=? AND org_id=? AND status="briefing"', now(), meeting.id, org.id);
-    if (claimed.changes !== 1) throw new HttpError(409, 'This meeting is already being discussed or has moved on.');
+    const meetingWorkerId = await claimMeeting(org.id, meeting.id, 'briefing', 'discussing');
+    if (!meetingWorkerId) throw new HttpError(409, 'This meeting is already being discussed or has moved on.');
+    const stopHeartbeat = startMeetingLeaseHeartbeat(org.id, meeting.id, meetingWorkerId);
     try {
     const participantSet = new Set(participants);
     let generated = 0;
@@ -2627,26 +2675,32 @@ async function handleRequest(req, res) {
       const bodyText = cleanString((typeof result.body === 'string' && result.body.trim() ? result.body : fallback.body).slice(0, 3000), 'Agent message', 3000);
       const evidenceIds = [...new Set((Array.isArray(result.evidenceIds) ? result.evidenceIds : []).filter((idValue) => ownBrief.memoryIds.includes(idValue)))];
       const messageId = id('msg');
-      const inserted = (await run('INSERT OR IGNORE INTO agent_messages(id,org_id,meeting_id,from_employee_id,to_employee_id,body,evidence_ids,kind,created_at) VALUES(?,?,?,?,?,?,?,?,?)', messageId, org.id, meeting.id, employeeId, recipientId, bodyText, JSON.stringify(evidenceIds), 'pre_meeting', now()));
+      const inserted = await transaction(async () => {
+        await assertMeetingLease(org.id, meeting.id, meetingWorkerId);
+        return run('INSERT OR IGNORE INTO agent_messages(id,org_id,meeting_id,from_employee_id,to_employee_id,body,evidence_ids,kind,created_at) VALUES(?,?,?,?,?,?,?,?,?)', messageId, org.id, meeting.id, employeeId, recipientId, bodyText, JSON.stringify(evidenceIds), 'pre_meeting', now());
+      });
       if (!inserted.changes) continue;
       generated++;
       (await event(org.id, 'agent.message.generated', { meetingId: meeting.id, messageId, toEmployeeId: recipientId, evidenceIds }, context, employeeId));
     }
     const messages = (await all('SELECT m.*,f.name AS from_name,t.name AS to_name FROM agent_messages m LEFT JOIN employees f ON f.id=m.from_employee_id LEFT JOIN employees t ON t.id=m.to_employee_id WHERE m.org_id=? AND m.meeting_id=? AND m.kind=? ORDER BY m.created_at', org.id, meeting.id, 'pre_meeting'))
       .map((row) => ({ ...row, evidenceIds: parseJson(row.evidence_ids, []) }));
-    const restored = await run('UPDATE meetings SET status="briefing",updated_at=? WHERE id=? AND org_id=? AND status="discussing"', now(), meeting.id, org.id);
-    if (restored.changes !== 1) throw new HttpError(409, 'Meeting discussion was interrupted. Refresh and try again.');
+    if (!(await transitionMeetingLease(org.id, meeting.id, meetingWorkerId, 'briefing'))) throw new HttpError(409, 'Meeting discussion was interrupted. Refresh and try again.');
     return sendJson(res, 200, { meetingId: meeting.id, generated, messages });
     } catch (error) {
-      await run('UPDATE meetings SET status="briefing",updated_at=? WHERE id=? AND org_id=? AND status="discussing"', now(), meeting.id, org.id);
+      await transitionMeetingLease(org.id, meeting.id, meetingWorkerId, 'briefing');
       throw error;
+    } finally {
+      stopHeartbeat();
     }
   }
   const runMeeting = pathMatch(path, /^\/api\/meetings\/([^/]+)\/run$/);
   if (runMeeting && method === 'POST') {
     requireRole(context, 'manager');
-    const meeting = (await get('SELECT * FROM meetings WHERE id=? AND org_id=?', runMeeting[0], org.id));
+    const meeting = await get('SELECT * FROM meetings WHERE id=? AND org_id=?', runMeeting[0], org.id);
     if (!meeting) throw new HttpError(404, 'Meeting not found.');
+    await recoverStaleMeetingLease(org.id, meeting.id);
+    Object.assign(meeting, await get('SELECT * FROM meetings WHERE id=? AND org_id=?', meeting.id, org.id));
     const participants = parseJson(meeting.participant_ids, []);
     if (meeting.status !== 'briefing') throw new HttpError(409, 'Prepare and discuss the meeting before running it.');
     const briefs = (await all('SELECT b.employee_id,e.name,b.brief,b.source_memory_ids FROM meeting_briefs b JOIN employees e ON e.id=b.employee_id WHERE b.meeting_id=?', meeting.id)).map((row) => ({ ...row, memoryIds: parseJson(row.source_memory_ids, []) }));
@@ -2655,8 +2709,9 @@ async function handleRequest(req, res) {
       const employee = await getEmployee(org.id, employeeId);
       if (employee.state === 'archived') throw new HttpError(409, 'Archived employees cannot join meetings.');
     }
-    const claimed = await run('UPDATE meetings SET status="in_meeting",updated_at=? WHERE id=? AND org_id=? AND status="briefing"', now(), meeting.id, org.id);
-    if (claimed.changes !== 1) throw new HttpError(409, 'This meeting is already running or has finished.');
+    const meetingWorkerId = await claimMeeting(org.id, meeting.id, 'briefing', 'in_meeting');
+    if (!meetingWorkerId) throw new HttpError(409, 'This meeting is already running or has finished.');
+    const stopHeartbeat = startMeetingLeaseHeartbeat(org.id, meeting.id, meetingWorkerId);
     try {
     (await event(org.id, 'meeting.started', { meetingId: meeting.id, participantIds: participants }, context));
     const messages = (await all(`SELECT m.id,m.from_employee_id,m.to_employee_id,m.body,m.evidence_ids,m.kind,f.name AS from_name,t.name AS to_name
@@ -2732,7 +2787,8 @@ async function handleRequest(req, res) {
     ].join('\n').slice(0, 1500);
     const followups = [];
     await transaction(async () => {
-      await run('UPDATE meetings SET status="completed",decisions=?,updated_at=? WHERE id=? AND org_id=?', JSON.stringify({ positions, decisions, actions }), now(), meeting.id, org.id);
+      const completed = await run('UPDATE meetings SET status="completed",decisions=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=? AND org_id=? AND status="in_meeting" AND meeting_worker_id=?', JSON.stringify({ positions, decisions, actions }), now(), meeting.id, org.id, meetingWorkerId);
+      if (completed.changes !== 1) throw new HttpError(409, 'This meeting was claimed by another worker and will recover there.', 'meeting_lease_lost');
       for (const position of positions) {
         const body = [`${position.turnType === 'manager_question' ? 'Manager question' : 'Agenda'}: ${position.agendaItem}`, `Position: ${position.position}`, ...(position.risks.length ? [`Risks: ${position.risks.join('; ')}`] : [])].join('\n');
         await run('INSERT INTO agent_messages(id,org_id,meeting_id,from_employee_id,body,evidence_ids,kind,created_at) VALUES(?,?,?,?,?,?,?,?)', id('msg'), org.id, meeting.id, position.employeeId, cleanString(body, 'Meeting turn', 4000), JSON.stringify(position.evidenceIds), 'meeting_turn', now());
@@ -2757,9 +2813,12 @@ async function handleRequest(req, res) {
     for (const workflow of followups) queueWorkflow(org.id, workflow.id);
     return sendJson(res, 200, { meetingId: meeting.id, positions, decisions, actions, followupWorkflows: followups.map((workflow) => workflow.id) });
     } catch (error) {
-      await run('UPDATE meetings SET status="briefing",updated_at=? WHERE id=? AND org_id=? AND status="in_meeting"', now(), meeting.id, org.id);
-      (await event(org.id, 'meeting.interrupted', { meetingId: meeting.id, error: String(error.message || 'Meeting failed.').slice(0, 200) }, context));
+      if (await transitionMeetingLease(org.id, meeting.id, meetingWorkerId, 'briefing')) {
+        await event(org.id, 'meeting.interrupted', { meetingId: meeting.id, error: String(error.message || 'Meeting failed.').slice(0, 200) }, context);
+      }
       throw error;
+    } finally {
+      stopHeartbeat();
     }
   }
   const actionStartPath = pathMatch(path, /^\/api\/action-items\/([^/]+)\/start$/);
