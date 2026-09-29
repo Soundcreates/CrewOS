@@ -17,7 +17,7 @@ async function main() {
   if (!email || !password) throw new Error('Set CREWOS_EMAIL and CREWOS_PASSWORD.');
   const count = integerEnv('STRESS_WORKFLOW_COUNT', 16, 2, 64);
   const timeoutMs = integerEnv('STRESS_POLL_TIMEOUT_MS', 300_000, 10_000, 900_000);
-  const pollMs = integerEnv('STRESS_POLL_INTERVAL_MS', 750, 250, 10_000);
+  const pollMs = integerEnv('STRESS_POLL_INTERVAL_MS', 100, 50, 10_000);
   const client = new CrewOSClient();
   await client.login({ email, password });
   const startedAt = Date.now();
@@ -36,11 +36,12 @@ async function main() {
     const pending = new Map(creates.filter((result) => result.status === 'fulfilled').map((result) => [result.value.id, result.value]));
     const completed = [];
     const readFailures = new Map();
+    let maxConcurrentWorking = 0;
     const deadline = Date.now() + timeoutMs;
     while (pending.size && Date.now() < deadline) {
-      await sleep(pollMs);
       const ids = [...pending.keys()];
       const reads = await Promise.allSettled(ids.map((id) => client.workflow(id)));
+      let workingNow = 0;
       reads.forEach((result, index) => {
         const id = ids[index];
         if (result.status === 'rejected') {
@@ -48,25 +49,30 @@ async function main() {
           return;
         }
         const workflow = result.value;
+        if (workflow.status === 'working') workingNow++;
         readFailures.delete(workflow.id);
         if (['completed', 'failed', 'cancelled', 'input_required'].includes(workflow.status)) {
           completed.push({ id: workflow.id, employeeName: pending.get(workflow.id)?.employeeName, caseId: pending.get(workflow.id)?.caseId, status: workflow.status, error: workflow.error || null });
           pending.delete(workflow.id);
         }
       });
+      maxConcurrentWorking = Math.max(maxConcurrentWorking, workingNow);
+      if (pending.size) await sleep(pollMs);
     }
     const summary = {
       requested: count,
       created: count - creates.filter((result) => result.status === 'rejected').length,
       completed: completed.filter((workflow) => workflow.status === 'completed').length,
       otherTerminal: completed.filter((workflow) => workflow.status !== 'completed').length,
+      maxConcurrentWorking,
+      overlapConfirmed: maxConcurrentWorking >= 2,
       timedOut: [...pending.keys()],
       elapsedMs: Date.now() - startedAt,
       workflows: completed,
       errors: [...failures, ...readFailures.values()],
     };
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-    if (summary.created !== count || summary.completed !== count) process.exitCode = 1;
+    if (summary.created !== count || summary.completed !== count || !summary.overlapConfirmed) process.exitCode = 1;
   } finally {
     await client.logout().catch(() => {});
   }
