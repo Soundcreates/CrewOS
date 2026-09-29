@@ -492,6 +492,54 @@ async function seedOrganization(orgId) {
   }
 }
 
+const provenanceFields = ['identity.name', 'identity.title', 'identity.departmentId', 'identity.managerId', 'identity.avatarId', 'profileId', 'mission', 'responsibilities', 'successMetrics', 'capabilities', 'tools', 'policies', 'coworkers', 'evaluationPolicy'];
+
+function specFieldValue(spec, field) {
+  const [first, second] = field.split('.');
+  return second ? spec?.[first]?.[second] : spec?.[first];
+}
+
+async function normalizeProvenance(orgId, value, historicalSpec = null) {
+  const raw = Array.isArray(value) ? value.slice(0, 35) : [{ source: 'Manager input', confidence: 1 }];
+  const refs = raw.map((source) => {
+    const field = source?.field ? cleanString(String(source.field), 'Provenance field', 100) : null;
+    if (field && !provenanceFields.includes(field)) {
+      if (historicalSpec) return null;
+      throw new HttpError(400, 'Provenance references an unknown EmployeeSpec field.');
+    }
+    const name = cleanString(String(source?.source ?? 'Manager input'), 'Source reference', 300);
+    if (name === 'Manager input' || name === 'Manager notes') return { ...(field ? { field } : {}), source: 'Manager input', confidence: 1 };
+    if (name === 'Unattributed draft inference') return { ...(field ? { field } : {}), source: name, confidence: 0.25 };
+    const evidence = typeof source?.evidence === 'string' ? source.evidence.trim().slice(0, 500) : '';
+    if (name === 'Manager edit') {
+      const expected = field && historicalSpec ? JSON.stringify(specFieldValue(historicalSpec, field) ?? null).slice(0, 500) : '';
+      if (expected && evidence === expected) return { field, source: name, evidence, confidence: 1 };
+      if (historicalSpec) return null;
+      throw new HttpError(400, 'Manager edit provenance is created by the server.');
+    }
+    if (evidence.length < 8) {
+      if (historicalSpec) return null;
+      throw new HttpError(400, 'Document provenance needs an evidence excerpt of at least 8 characters.');
+    }
+    return { ...(field ? { field } : {}), source: name, evidence, confidence: 0.85 };
+  }).filter(Boolean);
+  const documentRefs = refs.filter((item) => item.source !== 'Manager input' && item.source !== 'Unattributed draft inference' && item.source !== 'Manager edit');
+  if (documentRefs.length) {
+    const names = [...new Set(documentRefs.map((item) => item.source))];
+    const documents = await all(`SELECT filename,extracted_text FROM documents WHERE org_id=? AND filename IN (${names.map(() => '?').join(',')})`, orgId, ...names);
+    const sourceText = new Map(documents.map((document) => [document.filename, normalizedEvidence(document.extracted_text)]));
+    for (let index = refs.length - 1; index >= 0; index--) {
+      const item = refs[index];
+      if (item.source === 'Manager input' || item.source === 'Unattributed draft inference' || item.source === 'Manager edit') continue;
+      const text = sourceText.get(item.source);
+      if (text && normalizedEvidence(text).includes(normalizedEvidence(item.evidence))) continue;
+      if (!historicalSpec) throw new HttpError(400, `Provenance excerpt does not match a document in this workspace: ${item.source}.`);
+      refs[index] = null;
+    }
+  }
+  return refs.filter(Boolean);
+}
+
 async function normalizeSpec(orgId, input, employee, userId, version) {
   const identity = input.identity && typeof input.identity === 'object' ? input.identity : {};
   const textList = (value, label, maxItems, maxLength = 300) => {
@@ -513,19 +561,7 @@ async function normalizeSpec(orgId, input, employee, userId, version) {
     name: cleanString(capability.name, 'Capability name', 100),
     description: cleanString(capability.description, 'Capability description', 300, 0),
   }));
-  const provenanceFields = ['identity.name', 'identity.title', 'identity.departmentId', 'identity.managerId', 'identity.avatarId', 'profileId', 'mission', 'responsibilities', 'successMetrics', 'capabilities', 'tools', 'policies', 'coworkers', 'evaluationPolicy'];
-  const sourceRefs = (Array.isArray(input.provenance) ? input.provenance.slice(0, 35) : [{ source: 'Manager input', confidence: 1 }]).map((source) => {
-    const confidence = Number(source?.confidence ?? 1);
-    if (!Number.isFinite(confidence)) throw new HttpError(400, 'Provenance confidence must be a finite number.');
-    const field = source?.field ? cleanString(String(source.field), 'Provenance field', 100) : null;
-    if (field && !provenanceFields.includes(field)) throw new HttpError(400, 'Provenance references an unknown EmployeeSpec field.');
-    return {
-      ...(field ? { field } : {}),
-      source: cleanString(String(source?.source ?? 'Manager input'), 'Source reference', 300),
-      ...(source?.evidence ? { evidence: cleanString(String(source.evidence), 'Source evidence', 500) } : {}),
-      confidence: Math.max(0, Math.min(1, confidence)),
-    };
-  });
+  const sourceRefs = await normalizeProvenance(orgId, input.provenance);
   for (const field of provenanceFields) if (!sourceRefs.some((item) => item.field === field)) sourceRefs.push({ field, source: 'Manager input', confidence: 1 });
   const profileId = input.profileId ? cleanString(String(input.profileId), 'Solari profile', 120) : null;
   if (profileId && !(await get('SELECT id FROM solari_profiles WHERE id=? AND org_id=?', profileId, orgId))) throw new HttpError(400, 'Choose a Solari profile from this workspace.');
@@ -555,6 +591,7 @@ async function storeSpec(orgId, employee, input, userId) {
   const spec = (await normalizeSpec(orgId, input, employee, userId, currentVersion + 1));
   if (previous) {
     const old = parseJson(previous.data, {});
+    const previousProvenance = await normalizeProvenance(orgId, old.provenance ?? parseJson(previous.provenance, []), old);
     const fields = [
       ['identity.name', old.identity?.name, spec.identity.name], ['identity.title', old.identity?.title, spec.identity.title],
       ['identity.departmentId', old.identity?.departmentId, spec.identity.departmentId], ['identity.managerId', old.identity?.managerId, spec.identity.managerId],
@@ -566,8 +603,12 @@ async function storeSpec(orgId, employee, input, userId) {
     const edited = fields.filter(([, before, after]) => !isDeepStrictEqual(before, after));
     const editedKeys = new Set(edited.map(([field]) => field));
     spec.provenance = [
-      ...spec.provenance.filter((item) => !item.field || !editedKeys.has(item.field)),
-      ...edited.map(([field, , value]) => ({ field, source: 'Manager edit', evidence: JSON.stringify(value ?? null).slice(0, 500), confidence: 1 })),
+      ...spec.provenance.filter((item) => !item.field),
+      ...fields.flatMap(([field]) => editedKeys.has(field)
+        ? [{ field, source: 'Manager edit', evidence: JSON.stringify(specFieldValue(spec, field) ?? null).slice(0, 500), confidence: 1 }]
+        : previousProvenance.filter((item) => item.field === field).length
+          ? previousProvenance.filter((item) => item.field === field)
+          : spec.provenance.filter((item) => item.field === field)),
     ];
   }
   const specId = id('spec');

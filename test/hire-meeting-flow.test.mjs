@@ -74,23 +74,27 @@ function sessionCookie(response) {
   return cookie.split(';', 1)[0];
 }
 
+function employeeBody(draft, name, provenance = draft.provenance) {
+  return {
+    name,
+    title: draft.identity.title,
+    department: draft.identity.departmentId,
+    mission: draft.mission,
+    responsibilities: draft.responsibilities,
+    successMetrics: draft.successMetrics,
+    capabilities: draft.capabilities,
+    tools: ['payments.refund'],
+    policies: draft.policies,
+    coworkers: [],
+    evaluationPolicy: draft.evaluationPolicy,
+    provenance,
+  };
+}
+
 async function createEmployee(cookie, draft, name) {
   const created = await request('POST', '/api/employees', {
     cookie,
-    body: {
-      name,
-      title: draft.identity.title,
-      department: draft.identity.departmentId,
-      mission: draft.mission,
-      responsibilities: draft.responsibilities,
-      successMetrics: draft.successMetrics,
-      capabilities: draft.capabilities,
-      tools: ['payments.refund'],
-      policies: draft.policies,
-      coworkers: [],
-      evaluationPolicy: draft.evaluationPolicy,
-      provenance: draft.provenance,
-    },
+    body: employeeBody(draft, name),
   });
   assert.equal(created.statusCode, 201, created.body);
   assert.equal(created.json().spec.version, 1);
@@ -144,10 +148,38 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.deepEqual(draft.tools, [], 'compiler suggestions must not become tool grants');
   assert.ok(compilation.json().toolSuggestions.some((item) => item.tool === 'payments.refund'));
 
+  const forgedProvenance = draft.provenance.map((item) => item.field === 'responsibilities'
+    ? { ...item, source: 'Invented policy.txt', evidence: 'Refund requests over $500 require manager approval.' }
+    : item);
+  const forgedEmployee = await request('POST', '/api/employees', { cookie: ownerCookie, body: employeeBody(draft, 'Forged citation', forgedProvenance) });
+  assert.equal(forgedEmployee.statusCode, 400);
+  assert.match(forgedEmployee.json().message, /does not match a document in this workspace/);
+
   const employees = await Promise.all([
     createEmployee(ownerCookie, draft, 'Refund Specialist A'),
     createEmployee(ownerCookie, draft, 'Refund Specialist B'),
   ]);
+  const edited = await request('PUT', `/api/employees/${employees[0].id}/spec`, {
+    cookie: ownerCookie,
+    body: {
+      identity: employees[0].spec.identity,
+      profileId: employees[0].spec.profileId,
+      mission: `${employees[0].spec.mission} Review escalations weekly.`,
+      responsibilities: employees[0].spec.responsibilities,
+      successMetrics: employees[0].spec.successMetrics,
+      capabilities: employees[0].spec.capabilities,
+      tools: employees[0].spec.tools,
+      policies: employees[0].spec.policies,
+      coworkers: employees[0].spec.coworkers,
+      evaluationPolicy: employees[0].spec.evaluationPolicy,
+      provenance: employees[0].spec.provenance,
+    },
+  });
+  assert.equal(edited.statusCode, 201, edited.body);
+  assert.equal(edited.json().version, 2);
+  assert.ok(edited.json().provenance.some((item) => item.field === 'mission' && item.source === 'Manager edit'));
+  assert.ok(edited.json().provenance.some((item) => item.field === 'responsibilities' && item.source === 'Customer Refund SOP.txt'));
+  employees[0].spec = edited.json();
   const policies = await request('GET', '/api/policies', { cookie: ownerCookie });
   assert.equal(policies.statusCode, 200, policies.body);
   const refundPolicy = policies.json().policies.find((item) => item.tool === 'payments.refund' && item.name === 'Escalate refunds over $500');
