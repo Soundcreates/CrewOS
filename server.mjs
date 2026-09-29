@@ -10,6 +10,7 @@ import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run
 import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie } from './lib/neon-auth.mjs';
 import { llmJson } from './lib/ai.mjs';
 import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
+import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
 import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
 import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
@@ -22,6 +23,7 @@ import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-s
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = resolve(ROOT, 'public');
+const mcpPostconditionVerifier = await loadMcpPostconditionVerifier(process.env.MCP_VERIFIER_MODULE, ROOT);
 const COOKIE = 'crewos_session';
 const NEON_AUTH_PROXY = '/api/auth/neon';
 const NEON_AUTH_ENABLED = Boolean(neonAuthBaseUrl);
@@ -908,7 +910,7 @@ async function pollWorkflowQueue() {
   } catch (error) { console.error('[CrewOS] workflow poll failed:', error.message); }
 }
 
-async function executeTool(orgId, userId, employeeId, workflowId, stepIndex, tool, input) {
+async function executeTool(orgId, userId, employeeId, workflowId, stepIndex, tool, input, goal = '', expectation = '') {
   const existing = (await get('SELECT * FROM tool_runs WHERE workflow_id=? AND step_index=?', workflowId, stepIndex));
   const safeRetry = retryableReadOnlyTools.has(tool);
   let toolRun;
@@ -974,10 +976,18 @@ async function executeTool(orgId, userId, employeeId, workflowId, stepIndex, too
     } else if (tool.startsWith('mcp.')) {
       const { connection, tool: remoteTool } = await mcpToolDetails(orgId, tool);
       const token = connection.token_ciphertext ? decryptSecret(connection.token_ciphertext) : null;
+      const verifierContext = {
+        orgId,
+        connection: { id: connection.id, name: connection.name, endpoint: connection.endpoint },
+        tool: { name: remoteTool.name, inputSchema: remoteTool.inputSchema, readOnly: remoteTool.readOnly === true },
+        input,
+        goal,
+        expectation,
+      };
       output = await callMcpTool(connection.endpoint, token, remoteTool.name, input, remoteTool.inputSchema, mcpTaskState, async (taskState) => {
         const saved = await run('UPDATE tool_runs SET output=? WHERE id=? AND status=?', JSON.stringify({ mcpTask: taskState }), toolRun.id, 'started');
         if (saved.changes !== 1) throw new HttpError(409, 'This external MCP task lost its workflow lease.', 'workflow_lease_lost');
-      }, mcpProtocolAudit(orgId, connection, { user: { id: userId } }, employeeId, workflowId));
+      }, mcpProtocolAudit(orgId, connection, { user: { id: userId } }, employeeId, workflowId), mcpPostconditionVerifier, verifierContext);
       if (output.mcpTask && output.inputRequired) {
         const requestKey = `mcp-${stepIndex}`;
         const requests = { [requestKey]: { method: 'mcp.tasks/update', params: { taskId: output.mcpTask.taskId, inputRequests: output.inputRequired } } };
@@ -1013,9 +1023,23 @@ async function executeTool(orgId, userId, employeeId, workflowId, stepIndex, too
     throw error;
   }
 }
-async function verifyTool(orgId, tool, output, goal = '', workflowStartedAt = null) {
+async function verifyTool(orgId, tool, output, goal = '', workflowStartedAt = null, input = {}, expectation = '') {
   if (!output || output.ok === false) return { verified: false, evidence: output ?? { message: 'No result received.' } };
-  if (tool.startsWith('mcp.')) return verifyMcpToolResult(output);
+  if (tool.startsWith('mcp.')) {
+    if (!mcpPostconditionVerifier) return verifyMcpToolResult(output);
+    const { connection, tool: remoteTool } = await mcpToolDetails(orgId, tool);
+    const accessToken = connection.token_ciphertext ? decryptSecret(connection.token_ciphertext) : null;
+    return verifyMcpToolResult(output, (result) => mcpPostconditionVerifier.verifyMcpPostcondition({
+      orgId,
+      connection: { id: connection.id, name: connection.name, endpoint: connection.endpoint },
+      accessToken,
+      tool: { name: remoteTool.name, inputSchema: remoteTool.inputSchema, readOnly: remoteTool.readOnly === true },
+      input,
+      result,
+      goal,
+      expectation,
+    }));
+  }
   if (tool === 'jira.create_issue') {
     const exists = await jiraIssueExists(orgId, output.issueKey || output.issueId);
     return { verified: exists, evidence: { issueKey: output.issueKey || output.issueId, url: output.url } };
@@ -1128,9 +1152,9 @@ async function executeClaimedWorkflow(orgId, workflowId) {
       }
       if (!response.approved) throw new HttpError(403, 'A manager rejected this action.', 'approval_rejected');
     }
-    const output = await executeTool(orgId, workflow.created_by, employee.id, workflowId, index, step.tool, step.input);
+    const output = await executeTool(orgId, workflow.created_by, employee.id, workflowId, index, step.tool, step.input, workflow.goal, step.expectation);
     (await assertWorkflowLease(orgId, workflowId));
-    const verification = await verifyTool(orgId, step.tool, output, workflow.goal, workflow.started_at);
+    const verification = await verifyTool(orgId, step.tool, output, workflow.goal, workflow.started_at, step.input, step.expectation);
     (await assertWorkflowLease(orgId, workflowId));
     (await event(orgId, verification.verified ? 'verifier.passed' : 'verifier.failed', { tool: step.tool, expectation: step.expectation || '', evidence: verification.evidence }, {}, employee.id, workflowId));
     if (!verification.verified) throw new HttpError(422, `The verifier could not confirm the result from ${step.tool}.`, 'verification_failed');
@@ -2066,9 +2090,17 @@ async function handleRequest(req, res) {
       const inputResponses = body.mcpResponses;
       const allowedKeys = Object.keys(requests[requestKey].params?.inputRequests || {});
       if (!allowedKeys.length || !inputResponses || typeof inputResponses !== 'object' || Array.isArray(inputResponses) || JSON.stringify(inputResponses).length > 30000 || allowedKeys.some((key) => !Object.hasOwn(inputResponses, key)) || Object.keys(inputResponses).some((key) => !allowedKeys.includes(key)) || Object.values(inputResponses).some((value) => !value || typeof value !== 'object' || Array.isArray(value))) throw new HttpError(400, 'Provide one JSON object response for each external MCP input request.');
-      const { connection } = await mcpToolDetails(org.id, step.tool);
+      const { connection, tool: remoteTool } = await mcpToolDetails(org.id, step.tool);
       const token = connection.token_ciphertext ? decryptSecret(connection.token_ciphertext) : null;
-      try { await updateMcpTask(connection.endpoint, token, taskState, inputResponses, mcpProtocolAudit(org.id, connection, context, workflow.employee_id, workflow.id)); }
+      const verifierContext = {
+        orgId: org.id,
+        connection: { id: connection.id, name: connection.name, endpoint: connection.endpoint },
+        tool: { name: remoteTool.name, inputSchema: remoteTool.inputSchema, readOnly: remoteTool.readOnly === true },
+        input: step.input,
+        goal: workflow.goal,
+        expectation: step.expectation || '',
+      };
+      try { await updateMcpTask(connection.endpoint, token, taskState, inputResponses, mcpProtocolAudit(org.id, connection, context, workflow.employee_id, workflow.id), mcpPostconditionVerifier, verifierContext); }
       catch (error) { throw new HttpError(502, `Could not submit external MCP input: ${String(error.message || 'server request failed').slice(0, 300)}`); }
       const resumedTask = { ...taskState, status: 'working' };
       delete resumedTask.inputRequests;

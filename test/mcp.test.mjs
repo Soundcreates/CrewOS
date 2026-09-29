@@ -45,6 +45,16 @@ test('external MCP actions are blocked before dispatch without a local verifier'
   await assert.rejects(updateMcpTask('https://mcp.example.test', null, { taskId: 'task_test' }, { approved: true }), /No request was sent/);
 });
 
+test('external MCP dispatch requires the configured verifier to support that exact action', async () => {
+  let dispatches = 0;
+  const verifier = { canVerifyMcpPostcondition: ({ tool }) => tool.name === 'create_record' };
+  const handler = async () => { dispatches++; return { ok: true }; };
+  await assert.rejects(dispatchMcpTool(handler, verifier, { tool: { name: 'delete_record' } }), /No request was sent/);
+  assert.equal(dispatches, 0);
+  assert.deepEqual(await dispatchMcpTool(handler, verifier, { tool: { name: 'create_record' } }), { ok: true });
+  assert.equal(dispatches, 1);
+});
+
 test('MCP results require a local independent verifier, regardless of remote read-only hints', async () => {
   const result = { ok: true, content: [{ type: 'text', text: 'record 42' }] };
   assert.equal((await verifyMcpToolResult(result)).verified, false);
