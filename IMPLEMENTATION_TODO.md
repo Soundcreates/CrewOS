@@ -35,7 +35,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 ## Report technology alignment
 
-- [~] EmployeeSpec, policy, memory, workflow-progress, and simulation-tools modules have typed sources compiled to Node-compatible ESM before npm start/dev/test. The broader migration remains partial; other backend services remain JavaScript.
+- [~] LLM-independent EmployeeSpec, policy evaluation, simulation, meeting, memory-helper, tool-validation, and workflow-progress modules are in the standalone `solari-crew-core` npm workspace under `lib/`; frontend and backend import that package by name. Database and provider adapters remain under `backend/`. The broader TypeScript migration remains partial.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
 - [~] Dashboard uses React in a standard Vite workspace under `frontend/`; production build passes, while browser interaction acceptance remains to be verified.

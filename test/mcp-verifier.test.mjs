@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadMcpPostconditionVerifier } from '../lib/mcp-verifier.mjs';
+import { loadMcpPostconditionVerifier } from '../backend/lib/mcp-verifier.mjs';
 
 test('MCP verifier loader accepts only a trusted module with the required export', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'crewos-mcp-verifier-'));

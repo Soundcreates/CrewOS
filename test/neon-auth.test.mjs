@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie, validateNeonAuthBaseUrl, validateNeonBranchPair } from '../lib/neon-auth.mjs';
+import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie, validateNeonAuthBaseUrl, validateNeonBranchPair } from '../backend/lib/neon-auth.mjs';
 
 test('Neon Auth endpoint stays under the configured HTTPS auth path', () => {
   const url = neonAuthEndpoint('https://ep-main.neonauth.us-east-2.aws.neon.tech/neondb/auth', 'sign-in/email', '?returnTo=%2F');

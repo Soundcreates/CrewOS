@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { validateBrowserActions, validatePublicBrowserTarget, verifySandboxEcho } from 'solari-crew-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-solari-session-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL'];
@@ -11,8 +12,8 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'session.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
-const { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession, verifySandboxEcho } = await import('../lib/solari.mjs');
-const { closeDatabase } = await import('../lib/db.mjs');
+const { assertPublicHost, isPrivateAddress, validateSolariBrowserSession } = await import('../backend/lib/solari.mjs');
+const { closeDatabase } = await import('../backend/lib/db.mjs');
 
 after(async () => {
   await closeDatabase();

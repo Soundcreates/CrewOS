@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { provenanceForEditedFields } from '../frontend/src/spec-provenance.js';
+import { provenanceForEditedFields } from 'solari-crew-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
@@ -20,9 +20,9 @@ process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.mock';
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => { throw new Error(`Unexpected external request in offline acceptance test: ${String(input)}`); };
-const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase, get: getDb, run: runDb } = await import('../lib/db.mjs');
-const { storeSecret } = await import('../lib/secrets.mjs');
+const { handleHttpRequest } = await import('../backend/server.mjs');
+const { closeDatabase, get: getDb, run: runDb } = await import('../backend/lib/db.mjs');
+const { storeSecret } = await import('../backend/lib/secrets.mjs');
 
 after(async () => {
   await closeDatabase();

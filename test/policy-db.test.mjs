@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { buildMeetingMemoryBody } from '../lib/meetings.mjs';
+import { buildMeetingMemoryBody } from 'solari-crew-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'solari-policy-test-'));
 process.env.DATABASE_FILE = join(directory, 'test.sqlite');
@@ -12,9 +12,9 @@ delete process.env.OPENAI_API_KEY;
 delete process.env.PINECONE_API_KEY;
 delete process.env.PINECONE_INDEX_HOST;
 
-const database = await import('../lib/db.mjs');
-const { checkPolicy, savePolicy, seedPolicies } = await import('../build/policy.js');
-const { retrieveMemories, storeMemory } = await import('../build/memory.js');
+const database = await import('../backend/lib/db.mjs');
+const { checkPolicy, savePolicy, seedPolicies } = await import('../backend/build/policy.js');
+const { retrieveMemories, storeMemory } = await import('../backend/build/memory.js');
 const orgId = 'org_test';
 
 after(async () => {

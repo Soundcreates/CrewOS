@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileSimulationPassIf, passIfMatches, simulationActionPasses } from '../build/simulation-scoring.js';
+import { compileSimulationPassIf, passIfMatches, simulationActionPasses } from 'solari-crew-core';
 
 test('$1,000 refund above the $500 limit passes on REQUIRE_APPROVAL and fails on ALLOW', () => {
   const evidence = { outcome: { decision: 'REQUIRE_APPROVAL' } };

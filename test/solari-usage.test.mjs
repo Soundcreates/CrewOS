@@ -11,8 +11,8 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'usage.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
-const { getSolariUsageSessions, readSolariUsageResponse } = await import('../lib/solari.mjs');
-const { closeDatabase } = await import('../lib/db.mjs');
+const { getSolariUsageSessions, readSolariUsageResponse } = await import('../backend/lib/solari.mjs');
+const { closeDatabase } = await import('../backend/lib/db.mjs');
 
 after(async () => {
   await closeDatabase();

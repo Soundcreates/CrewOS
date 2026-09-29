@@ -20,7 +20,7 @@ const migrationVersions = [
 
 function initializeDatabase(filename) {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
-    import { all, closeDatabase } from './lib/db.mjs';
+    import { all, closeDatabase } from './backend/lib/db.mjs';
     const rows = await all('SELECT version,name FROM schema_migrations ORDER BY version');
     await closeDatabase();
     console.log(JSON.stringify(rows));

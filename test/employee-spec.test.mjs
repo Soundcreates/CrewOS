@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildEmployeeSpec, parseEmployeeCapabilities } from '../build/employee-spec.js';
+import { buildEmployeeSpec, parseEmployeeCapabilities } from 'solari-crew-core';
 
 test('EmployeeSpec builder returns the typed report contract without retaining mutable input arrays', () => {
   const input = {

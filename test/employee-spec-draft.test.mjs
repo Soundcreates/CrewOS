@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compileFallback, provenanceForDraft, provenanceSupportsField } from '../build/employee-spec-draft.js';
+import { compileFallback, provenanceForDraft, provenanceSupportsField } from 'solari-crew-core';
 
 const jobDescription = [
   'Customer Operations Specialist',

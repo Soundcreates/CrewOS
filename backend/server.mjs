@@ -10,21 +10,23 @@ import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run
 import { APP_SESSION_COOKIE, neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie } from './lib/neon-auth.mjs';
 import { useSecureCookie } from './lib/cookies.mjs';
 import { llmJson } from './lib/ai.mjs';
-import { chunks, indexPersistedMemory, persistMeetingMemoryRecord, retrieveMemories, storeMemory } from './build/memory.js';
+import { indexPersistedMemory, persistMeetingMemoryRecord, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
-import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
-import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
-import { compileSimulationPassIf, passIfMatches, simulationActionPasses } from './build/simulation-scoring.js';
-import { compileFallback, normalizedEvidence, provenanceForDraft, provenanceSupportsField } from './build/employee-spec-draft.js';
-import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
-import { checkPolicy, PolicyValidationError, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
+import {
+  buildEmployeeSpec, buildMeetingMemoryBody, buildMeetingParticipantContext, chunks, compileFallback,
+  compileSimulationPassIf, completedWorkflowSteps, executeSimulatedRefund,
+  isActiveMeetingAssignee, normalizedEvidence, parseEmployeeCapabilities, passIfMatches,
+  PolicyValidationError, provenanceForDraft, provenanceSupportsField, simulationActionPasses,
+  TOOL_CATALOG, verifySandboxEcho, verifySimulatedRefund, workflowProgress,
+} from 'solari-crew-core';
+import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
-import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool, verifySandboxEcho } from './lib/solari.mjs';
+import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
 import { decryptSecret, encryptSecret, getSecret, removeSecret, storeSecret } from './lib/secrets.mjs';
-import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-spec.js';
 
-const ROOT = fileURLToPath(new URL('.', import.meta.url));
+const BACKEND_ROOT = fileURLToPath(new URL('.', import.meta.url));
+const ROOT = resolve(BACKEND_ROOT, '..');
 const PUBLIC = resolve(ROOT, 'frontend', 'public');
 const mcpPostconditionVerifier = await loadMcpPostconditionVerifier(process.env.MCP_VERIFIER_MODULE, ROOT);
 const NEON_AUTH_PROXY = '/api/auth/neon';
@@ -1882,7 +1884,7 @@ async function handleRequest(req, res) {
     try {
       const { writeFileSync } = await import('node:fs');
       writeFileSync(pathOnDisk, bytes, { mode: 0o600, flag: 'wx' });
-      const result = spawnSync(process.env.PYTHON || 'python3', [join(ROOT, 'scripts/extract-document.py'), pathOnDisk], { encoding: 'utf8', maxBuffer: 3 * 1024 * 1024, timeout: 30000 });
+      const result = spawnSync(process.env.PYTHON || 'python3', [join(BACKEND_ROOT, 'scripts/extract-document.py'), pathOnDisk], { encoding: 'utf8', maxBuffer: 3 * 1024 * 1024, timeout: 30000 });
       if (result.error || result.status !== 0) throw new HttpError(422, suffix === '.pdf' || suffix === '.docx' ? 'Could not extract text. Check that the document is readable.' : 'Could not read this document.');
       extracted = String(result.stdout || '').trim();
     } finally { rmSync(tempDir, { recursive: true, force: true }); }

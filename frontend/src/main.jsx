@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mountOfficeCanvas, officeMetrics } from './office-canvas.js';
-import { provenanceForEditedFields } from './spec-provenance.js';
+import { provenanceForEditedFields } from 'solari-crew-core';
 
 const NAV = [
   ['overview', 'Overview', '⌂'], ['employees', 'Employees', '◉'], ['tasks', 'Tasks', '↗'],

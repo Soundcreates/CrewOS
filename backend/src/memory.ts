@@ -1,6 +1,6 @@
 import { embed } from '../lib/ai.mjs';
 import { all, get, id, now, run, transaction } from '../lib/db.mjs';
-import { buildMeetingMemoryBody } from '../lib/meetings.mjs';
+import { buildMeetingMemoryBody, memoryRelevance } from 'solari-crew-core';
 
 type UsageRecorder = (usage: {
   model: string;
@@ -157,19 +157,6 @@ async function validateKnownSource(orgId: string, source: string, body: string, 
   }
 }
 
-function authorityBoost(row: Pick<MemoryRow, 'source' | 'kind'>): number {
-  const source = String(row.source || '').toLowerCase();
-  const kind = String(row.kind || '').toLowerCase();
-  if (kind === 'policy' || source.startsWith('policy:')) return 0.1;
-  if (source.startsWith('document:')) return 0.06;
-  if (kind === 'procedural') return 0.04;
-  return 0;
-}
-
-function memoryRelevance(row: Pick<MemoryRow, 'source' | 'kind'>, semantic: number, lexical: number, hasVector = true): number {
-  return (hasVector ? semantic * 0.85 + lexical * 0.15 : lexical) + authorityBoost(row);
-}
-
 export async function storeMemory({ orgId, employeeId = null, kind = 'episodic', title, body, source, confidence = 1, apiKey, onUsage }: MemoryInput): Promise<MemoryResult | undefined> {
   if (!String(title ?? '').trim() || !String(body ?? '').trim() || !String(source ?? '').trim()) throw new Error('Memory needs a title, content, and a source.');
   const normalizedBody = String(body).trim().slice(0, 12000);
@@ -310,20 +297,4 @@ export async function migrateLegacyMemoryVectors(batchSize = 100): Promise<{ mig
     }
   }
   return { migrated };
-}
-
-export function chunks(text: string, max = 1400): string[] {
-  const paragraphs = String(text).replace(/\r/g, '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
-  const result: string[] = [];
-  let part = '';
-  for (const paragraph of paragraphs) {
-    if (paragraph.length > max) {
-      if (part) result.push(part), part = '';
-      for (let i = 0; i < paragraph.length; i += max) result.push(paragraph.slice(i, i + max));
-    } else if ((part.length + paragraph.length + 2) > max) {
-      result.push(part); part = paragraph;
-    } else part += `${part ? '\n\n' : ''}${paragraph}`;
-  }
-  if (part) result.push(part);
-  return result;
 }

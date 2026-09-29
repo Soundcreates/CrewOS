@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from '../lib/meetings.mjs';
+import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from 'solari-crew-core';
 
 test('meeting participant context contains one private brief and only visible messages and evidence', () => {
   const context = buildMeetingParticipantContext({

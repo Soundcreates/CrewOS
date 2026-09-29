@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CrewOSClient } from '../lib/client.mjs';
+import { CrewOSClient } from '../backend/lib/client.mjs';
 
 function jsonResponse(value, cookies = []) {
   return {

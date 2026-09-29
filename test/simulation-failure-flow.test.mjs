@@ -23,8 +23,8 @@ globalThis.fetch = async (input) => {
   providerRequests.push(String(input));
   throw new Error('Unexpected provider call in injected failure scenario.');
 };
-const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase } = await import('../lib/db.mjs');
+const { handleHttpRequest } = await import('../backend/server.mjs');
+const { closeDatabase } = await import('../backend/lib/db.mjs');
 
 after(async () => {
   await closeDatabase();

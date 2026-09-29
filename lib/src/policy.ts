@@ -1,5 +1,3 @@
-import { all, get, id, now, run } from '../lib/db.mjs';
-
 export type PolicyEffect = 'ALLOW' | 'REQUIRE_APPROVAL' | 'DENY';
 export type PolicyDecision = PolicyEffect;
 
@@ -21,15 +19,11 @@ export interface PolicyInput {
   condition?: unknown;
 }
 
-export interface PolicyRow {
-  id: string;
-  org_id: string;
+export interface PolicyRule {
+  id?: string;
   name: string;
-  tool: string;
   effect: string;
-  condition: string;
-  created_at: string;
-  active?: number;
+  condition: unknown;
 }
 
 export interface PolicyResult {
@@ -52,22 +46,6 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
   { key: 'account.delete', label: 'Delete an account', group: 'Admin', input: { accountId: '...' } },
 ];
 
-export async function seedPolicies(orgId: string): Promise<void> {
-  const existing = (await get<{ count: number }>('SELECT COUNT(*) AS count FROM policies WHERE org_id=?', orgId))?.count ?? 0;
-  if (existing) return;
-  const defaults: Array<[string, string, PolicyEffect, PolicyCondition]> = [
-    ['Never delete an account', 'account.delete', 'DENY', {}],
-    ['Review desktop commands', 'solari.desktop.exec', 'REQUIRE_APPROVAL', {}],
-    ['Review browser UI interactions', 'solari.browser.interact', 'REQUIRE_APPROVAL', {}],
-    ['Review work item deletion', 'jira.delete_issue', 'REQUIRE_APPROVAL', {}],
-    ['Approve transfers over $500', 'payments.transfer', 'REQUIRE_APPROVAL', { amount: { gt: 500 } }],
-    ['Escalate refunds over $500', 'payments.refund', 'REQUIRE_APPROVAL', { amount: { gt: 500 } }],
-  ];
-  for (const [name, tool, effect, condition] of defaults) {
-    await run('INSERT INTO policies(id,org_id,name,tool,effect,condition,created_at) VALUES(?,?,?,?,?,?,?)', id('pol'), orgId, name, tool, effect, JSON.stringify(condition), now());
-  }
-}
-
 interface ConditionRule {
   gt?: unknown;
   gte?: unknown;
@@ -79,7 +57,7 @@ interface ConditionRule {
 
 function conditionMatches(condition: unknown, args: Record<string, unknown>): boolean {
   if (!condition || Array.isArray(condition) || typeof condition !== 'object') return true;
-  for (const [key, rawRule] of Object.entries((condition ?? {}) as object)) {
+  for (const [key, rawRule] of Object.entries(condition)) {
     const value = args?.[key];
     const rule = rawRule as ConditionRule | null | undefined;
     if (!key.trim() || !rule || Array.isArray(rule) || typeof rule !== 'object') return true;
@@ -92,7 +70,7 @@ function conditionMatches(condition: unknown, args: Record<string, unknown>): bo
     if (rule.lt !== undefined && !(Number(value) < Number(rule.lt))) return false;
     if (rule.lte !== undefined && !(Number(value) <= Number(rule.lte))) return false;
     if (rule.equals !== undefined && rule.equals !== null && !['string', 'number', 'boolean'].includes(typeof rule.equals)) return true;
-    if (rule?.equals !== undefined && value !== rule.equals) return false;
+    if (rule.equals !== undefined && value !== rule.equals) return false;
     if (rule.in !== undefined) {
       if (!Array.isArray(rule.in) || !rule.in.length || rule.in.length > 50 || rule.in.some((item) => item !== null && !['string', 'boolean'].includes(typeof item) && !(typeof item === 'number' && Number.isFinite(item)))) return true;
       if (!rule.in.includes(value)) return false;
@@ -101,7 +79,7 @@ function conditionMatches(condition: unknown, args: Record<string, unknown>): bo
   return true;
 }
 
-function validateCondition(condition: unknown): asserts condition is Record<string, ConditionRule> {
+export function validatePolicyCondition(condition: unknown): asserts condition is Record<string, ConditionRule> {
   if (!condition || Array.isArray(condition) || typeof condition !== 'object') throw new PolicyValidationError('Condition must be an object.');
   const entries = Object.entries(condition);
   if (entries.length > 40) throw new PolicyValidationError('Condition has too many fields.');
@@ -119,43 +97,26 @@ function validateCondition(condition: unknown): asserts condition is Record<stri
   }
 }
 
-export async function checkPolicy(
-  orgId: string,
+export function evaluatePolicy(
   spec: { tools?: unknown } | null | undefined,
   tool: string,
   args: Record<string, unknown> = {},
-): Promise<PolicyResult> {
+  rules: readonly PolicyRule[] = [],
+): PolicyResult {
   if (tool === 'account.delete') return { decision: 'DENY', reason: 'Account deletion is disabled at the gateway.' };
   const grants: unknown[] = Array.isArray(spec?.tools) ? spec.tools : [];
   if (!grants.includes(tool)) return { decision: 'DENY', reason: `This employee has no grant for ${tool}.` };
-  const rules = await all<PolicyRow>('SELECT * FROM policies WHERE org_id=? AND active=1 AND tool=?', orgId, tool);
   const matched = rules.filter((row) => {
-    try { return conditionMatches(JSON.parse(row.condition) as unknown, args); }
+    let condition: unknown = row.condition;
+    try { if (typeof condition === 'string') condition = JSON.parse(condition) as unknown; }
     catch { return true; }
+    return conditionMatches(condition, args);
   });
   const deny = matched.find((row) => row.effect === 'DENY');
-  if (deny) return { decision: 'DENY', reason: deny.name, policyId: deny.id };
+  if (deny) return { decision: 'DENY', reason: deny.name, ...(deny.id ? { policyId: deny.id } : {}) };
   const approval = matched.find((row) => row.effect === 'REQUIRE_APPROVAL');
-  if (approval) return { decision: 'REQUIRE_APPROVAL', reason: approval.name, policyId: approval.id };
+  if (approval) return { decision: 'REQUIRE_APPROVAL', reason: approval.name, ...(approval.id ? { policyId: approval.id } : {}) };
   const allow = matched.find((row) => row.effect === 'ALLOW');
-  if (allow) return { decision: 'ALLOW', reason: allow.name, policyId: allow.id };
+  if (allow) return { decision: 'ALLOW', reason: allow.name, ...(allow.id ? { policyId: allow.id } : {}) };
   return { decision: 'ALLOW', reason: 'Granted by the employee spec and no active policy blocks this action.' };
-}
-
-export async function savePolicy(
-  orgId: string,
-  input: PolicyInput,
-  catalog: readonly Pick<ToolCatalogEntry, 'key'>[] = TOOL_CATALOG,
-): Promise<PolicyRow | undefined> {
-  const tool = String(input.tool ?? '');
-  const effect = String(input.effect ?? '');
-  const name = String(input.name ?? '').trim();
-  const validRule = catalog.some((entry) => entry.key === tool);
-  if (!validRule || !name || !['ALLOW', 'REQUIRE_APPROVAL', 'DENY'].includes(effect)) throw new PolicyValidationError('Choose a catalog tool, a rule name, and ALLOW, REQUIRE_APPROVAL, or DENY.');
-  const condition = input.condition === undefined ? {} : input.condition;
-  validateCondition(condition);
-  if (JSON.stringify(condition).length > 2000) throw new PolicyValidationError('Condition is too large.');
-  const policyId = id('pol');
-  await run('INSERT INTO policies(id,org_id,name,tool,effect,condition,created_at) VALUES(?,?,?,?,?,?,?)', policyId, orgId, name, tool, effect, JSON.stringify(condition), now());
-  return get<PolicyRow>('SELECT * FROM policies WHERE id=?', policyId);
 }

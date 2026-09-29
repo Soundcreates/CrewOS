@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { useSecureCookie } from '../lib/cookies.mjs';
+import { useSecureCookie } from '../backend/lib/cookies.mjs';
 
 test('production cookies are secure by default while local HTTP remains configurable', () => {
   const previous = { nodeEnv: process.env.NODE_ENV, cookieSecure: process.env.COOKIE_SECURE };

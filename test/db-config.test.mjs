@@ -6,7 +6,7 @@ test('production requires PostgreSQL configuration', () => {
   const result = spawnSync(process.execPath, [
     '--input-type=module',
     '-e',
-    "await import('./lib/db.mjs')",
+    "await import('./backend/lib/db.mjs')",
   ], {
     cwd: process.cwd(),
     encoding: 'utf8',
@@ -26,7 +26,7 @@ test('production PostgreSQL requires a Neon Auth endpoint', () => {
   const result = spawnSync(process.execPath, [
     '--input-type=module',
     '-e',
-    "await import('./lib/db.mjs')",
+    "await import('./backend/lib/db.mjs')",
   ], {
     cwd: process.cwd(),
     encoding: 'utf8',
@@ -46,7 +46,7 @@ test('local Neon PostgreSQL cannot silently fall back to local password auth', (
   const result = spawnSync(process.execPath, [
     '--input-type=module',
     '-e',
-    "await import('./lib/db.mjs')",
+    "await import('./backend/lib/db.mjs')",
   ], {
     cwd: process.cwd(),
     encoding: 'utf8',

@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { callMcpTool, createPinnedMcpLookup, dispatchMcpTool, updateMcpTask, validateMcpArguments, validateMcpEndpoint, verifyMcpToolResult } from '../lib/mcp.mjs';
+import { validateMcpArguments } from 'solari-crew-core';
+import { callMcpTool, createPinnedMcpLookup, dispatchMcpTool, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from '../backend/lib/mcp.mjs';
 
 const testDirectory = mkdtempSync(join(tmpdir(), 'crewos-mcp-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'MCP_VERIFIER_MODULE'];
@@ -16,8 +17,8 @@ process.env.DATABASE_FILE = join(testDirectory, 'mcp.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
 process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
 
-const { handleHttpRequest, handleMcp } = await import('../server.mjs');
-const { closeDatabase, get: getDb, run: runDb } = await import('../lib/db.mjs');
+const { handleHttpRequest, handleMcp } = await import('../backend/server.mjs');
+const { closeDatabase, get: getDb, run: runDb } = await import('../backend/lib/db.mjs');
 
 after(async () => {
   await closeDatabase();

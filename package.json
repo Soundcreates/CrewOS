@@ -7,35 +7,28 @@
     "node": ">=22.5"
   },
   "workspaces": [
-    "frontend"
+    "backend",
+    "frontend",
+    "lib"
   ],
   "bin": {
-    "crewos": "./bin/crewos.mjs"
+    "crewos": "./backend/bin/crewos.mjs"
   },
   "scripts": {
-    "build:ts": "tsc -p tsconfig.json",
+    "build:ts": "npm --workspace solari-crew-core run build && npm --workspace @solari/backend run build",
     "build:ui": "npm --workspace @solari/frontend run build",
     "dev:frontend": "npm --workspace @solari/frontend run dev",
+    "dev:backend": "node --watch backend/server.mjs",
+    "predev:backend": "npm run build:ts",
     "build": "npm run build:ts && npm run build:ui",
     "prestart": "npm run build",
-    "start": "node server.mjs",
+    "start": "node backend/server.mjs",
     "predev": "npm run build",
-    "dev": "node --watch server.mjs",
+    "dev": "node --watch backend/server.mjs",
     "prememory:migrate": "npm run build:ts",
     "pretest": "npm run build",
     "test": "python3 -m unittest discover -s test -p 'test_extract_document_*.py' && node --test",
-    "memory:migrate": "node scripts/migrate-memory-vectors.mjs"
-  },
-  "dependencies": {
-    "@novnc/novnc": "^1.7.0",
-    "@solarisdk/browser": "^0.1.4",
-    "@solarisdk/desktop": "^0.1.2",
-    "@solarisdk/sandbox": "^0.1.3",
-    "patchright-core": "1.62.2",
-    "pg": "^8.23.0"
-  },
-  "devDependencies": {
-    "typescript": "5.9.3"
+    "memory:migrate": "node backend/scripts/migrate-memory-vectors.mjs"
   },
   "overrides": {
     "rollup": "4.63.1"

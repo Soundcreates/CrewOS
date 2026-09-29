@@ -16,8 +16,8 @@ process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
 process.env.SOLARI_API_KEY = 'slr_test_usage_key';
 process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.test';
 
-const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase, now, run: runDb } = await import('../lib/db.mjs');
+const { handleHttpRequest } = await import('../backend/server.mjs');
+const { closeDatabase, now, run: runDb } = await import('../backend/lib/db.mjs');
 
 after(async () => {
   await closeDatabase();
