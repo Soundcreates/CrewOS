@@ -84,6 +84,36 @@ test('fresh startup records ordered migrations and reruns without changing histo
   }
 });
 
+test('deleting a coworker cascades only its own directed relationships', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-coworker-delete-'));
+  const filename = join(directory, 'coworkers.sqlite');
+  try {
+    const initialized = initializeDatabase(filename);
+    assert.equal(initialized.status, 0, initialized.stderr);
+
+    const database = new DatabaseSync(filename);
+    try {
+      database.exec('PRAGMA foreign_keys = ON');
+      const timestamp = '2026-01-01T00:00:00.000Z';
+      database.prepare('INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)').run('org_test', 'Test', timestamp);
+      const insertCoworker = database.prepare('INSERT INTO coworkers(id,org_id,name,role,updated_at,created_at) VALUES(?,?,?,?,?,?)');
+      for (const id of ['cow_delete', 'cow_keep_a', 'cow_keep_b']) insertCoworker.run(id, 'org_test', id, 'Teammate', timestamp, timestamp);
+      const insertRelationship = database.prepare('INSERT INTO coworker_relationships(id,org_id,from_coworker_id,to_coworker_id,last_interaction_summary,created_at,updated_at) VALUES(?,?,?,?,?,?,?)');
+      insertRelationship.run('rel_outgoing', 'org_test', 'cow_delete', 'cow_keep_a', 'Outgoing', timestamp, timestamp);
+      insertRelationship.run('rel_incoming', 'org_test', 'cow_keep_a', 'cow_delete', 'Incoming', timestamp, timestamp);
+      insertRelationship.run('rel_unrelated', 'org_test', 'cow_keep_a', 'cow_keep_b', 'Unrelated', timestamp, timestamp);
+
+      const result = database.prepare('DELETE FROM coworkers WHERE id=? AND org_id=? AND employee_id IS NULL').run('cow_delete', 'org_test');
+      assert.equal(result.changes, 1);
+      assert.deepEqual(database.prepare('SELECT id FROM coworker_relationships ORDER BY id').all().map((row) => row.id), ['rel_unrelated']);
+    } finally {
+      database.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('legacy SQLite schema upgrades columns and snapshots existing simulation runs', () => {
   const directory = mkdtempSync(join(tmpdir(), 'solari-db-upgrade-'));
   const filename = join(directory, 'legacy.sqlite');

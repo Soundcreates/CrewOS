@@ -8,7 +8,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Commit local database, build output, and secret-file ignore rules (`aaf8281`).
 - [x] Commit the research report, architecture, scope checklist, README, and demo guide (`0acf0dc`).
 - [x] Commit the initial application baseline (Node API, React/Vite dashboard, TypeScript modules, and tests) as a focused code change.
-- [x] Build the React/Vite dashboard; the full local test command also passes through the TypeScript and Vite production builds (30 Node tests).
+- [x] Build the React/Vite dashboard; the full local test command also passes through the TypeScript and Vite production builds (31 Node tests).
 - [x] Commit the policy and memory TypeScript migrations in the app baseline and commit the MCP guard and Jira/coworker UI follow-ups separately.
 - [x] Update the architecture and README with the root-level Vite config, React entry point, and generated bundle path.
 - [ ] Review commit history and confirm runtime data and secrets remain untracked.
@@ -44,7 +44,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Show field-level before/after changes while a manager edits an employee spec.
 - [x] Animate office avatars by activity and glide them between desks and meeting rooms on live refresh.
 - [x] Connect Jira Cloud through CSRF-bound OAuth, encrypt and rotate refresh tokens, select an authorized project, and route issue create/delete through the policy-gated executor and verifier.
-- [x] Populate Jira settings from authorized sites/projects and let managers edit human coworker profiles; coworker profile deletion still needs an API route and UI control.
+- [x] Populate Jira settings from authorized sites/projects and let managers edit/delete human coworker profiles; deletion is org-scoped, preserves AI-linked profiles, and cascades coworker relationships.
 - [x] Execute allowed Solari simulation actions in a fresh browser, sandbox, or desktop; expose browser replay through manager-only evidence links.
 - [x] Have the employee planner propose each scenario action before scoring it; record planner mode, exact input match, and unexpected extra actions.
 - [x] Add Pinecone semantic retrieval by organization namespace with employee filtering, safe SQLite fallback, a legacy-vector migration command, and local/Pinecone candidate merging.
@@ -94,4 +94,4 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [ ] Run the report-required local and live acceptance checks when the required services and credentials are available.
 - [ ] Audit every deliverable against the report; capture live runtime and build evidence.
 
-The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 30 Node tests, including the TypeScript and Vite builds; the DOCX extraction test passed separately. The app has not been started or browser-tested. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.
+The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 31 Node tests, including the TypeScript and Vite builds; the DOCX extraction test passed separately. The app has not been started or browser-tested. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.

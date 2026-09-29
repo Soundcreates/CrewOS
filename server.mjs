@@ -2166,6 +2166,16 @@ async function handleRequest(req, res) {
     return sendJson(res, 201, { id: coworkerId, name, role, expertise, summary: body.summary || '' });
   }
   const coworkerPath = pathMatch(path, /^\/api\/coworkers\/([^/]+)$/);
+  if (coworkerPath && method === 'DELETE') {
+    requireRole(context, 'manager');
+    const coworker = await get('SELECT id,name,employee_id FROM coworkers WHERE id=? AND org_id=?', coworkerPath[0], org.id);
+    if (!coworker) throw new HttpError(404, 'Coworker not found.');
+    if (coworker.employee_id) throw new HttpError(409, 'AI employee coworker profiles cannot be deleted here.');
+    const deleted = await run('DELETE FROM coworkers WHERE id=? AND org_id=? AND employee_id IS NULL', coworker.id, org.id);
+    if (deleted.changes !== 1) throw new HttpError(409, 'This coworker profile changed. Refresh and try again.');
+    await event(org.id, 'coworker.deleted', { coworkerId: coworker.id, name: coworker.name }, context);
+    return sendJson(res, 200, { ok: true });
+  }
   if (coworkerPath && method === 'PATCH') {
     requireRole(context, 'manager');
     const coworker = (await get('SELECT * FROM coworkers WHERE id=? AND org_id=?', coworkerPath[0], org.id));
