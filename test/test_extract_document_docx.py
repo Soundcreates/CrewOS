@@ -9,7 +9,7 @@ from pathlib import Path
 from docx import Document
 
 
-EXTRACTOR = Path(__file__).resolve().parents[1] / 'scripts' / 'extract-document.py'
+EXTRACTOR = Path(__file__).resolve().parents[1] / 'backend' / 'scripts' / 'extract-document.py'
 
 
 class DocxExtractionTest(unittest.TestCase):

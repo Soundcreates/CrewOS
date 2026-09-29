@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 
-EXTRACTOR = Path(__file__).resolve().parents[1] / 'scripts' / 'extract-document.py'
+EXTRACTOR = Path(__file__).resolve().parents[1] / 'backend' / 'scripts' / 'extract-document.py'
 
 
 def sample_pdf(text):
