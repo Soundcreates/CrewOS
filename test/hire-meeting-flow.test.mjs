@@ -20,7 +20,7 @@ process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.mock';
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => { throw new Error(`Unexpected external request in offline acceptance test: ${String(input)}`); };
 const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase, run: runDb } = await import('../lib/db.mjs');
+const { closeDatabase, get: getDb, run: runDb } = await import('../lib/db.mjs');
 const { storeSecret } = await import('../lib/secrets.mjs');
 
 after(async () => {
@@ -300,6 +300,13 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(discussion.json().messages.length, 2);
 
   await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'in_meeting', staleTimestamp, scheduled.json().id);
+  await runDb("CREATE TRIGGER fail_meeting_memory BEFORE INSERT ON memories WHEN NEW.source LIKE 'meeting:%' BEGIN SELECT RAISE(ABORT, 'injected meeting memory write failure'); END");
+  const interruptedMeeting = await request('POST', `/api/meetings/${scheduled.json().id}/run`, { cookie: ownerCookie, body: {} });
+  assert.equal(interruptedMeeting.statusCode, 500);
+  assert.equal((await getDb('SELECT id FROM memories WHERE source=?', `meeting:${scheduled.json().id}`)), undefined);
+  const retryableMeeting = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
+  assert.equal(retryableMeeting.json().status, 'briefing');
+  await runDb('DROP TRIGGER fail_meeting_memory');
   const meetingRun = await request('POST', `/api/meetings/${scheduled.json().id}/run`, { cookie: ownerCookie, body: {} });
   assert.equal(meetingRun.statusCode, 200, meetingRun.body);
   assert.equal(meetingRun.json().positions.length, 2);
@@ -314,6 +321,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'meeting_turn').length, 2);
   const priorMeetingMemory = (await request('GET', '/api/memories', { cookie: ownerCookie })).json().find((memory) => memory.kind === 'meeting' && memory.source === `meeting:${scheduled.json().id}`);
   assert.ok(priorMeetingMemory, 'completed meeting should persist a source-grounded meeting memory');
+  assert.equal(priorMeetingMemory.id, `mem_${scheduled.json().id}`, 'meeting memory uses a stable, idempotent record ID');
 
   const followupActions = await Promise.all(employees.map(async (employee, index) => request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
     cookie: ownerCookie,

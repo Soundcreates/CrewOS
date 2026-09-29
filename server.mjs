@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run, transaction } from './lib/db.mjs';
 import { APP_SESSION_COOKIE, neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie } from './lib/neon-auth.mjs';
 import { llmJson } from './lib/ai.mjs';
-import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
+import { chunks, indexPersistedMemory, persistMeetingMemoryRecord, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
 import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
@@ -2558,7 +2558,7 @@ async function handleRequest(req, res) {
     const briefs = (roleRank[org.role] ?? -1) >= roleRank.manager
       ? (await all('SELECT b.*,e.name AS employee_name FROM meeting_briefs b JOIN employees e ON e.id=b.employee_id WHERE b.meeting_id=? ORDER BY e.name', meeting.id)).map((row) => ({ ...row, sourceMemoryIds: parseJson(row.source_memory_ids, []) }))
       : [];
-    const messages = (await all('SELECT m.*,f.name AS from_name,t.name AS to_name FROM agent_messages m LEFT JOIN employees f ON f.id=m.from_employee_id LEFT JOIN employees t ON t.id=m.to_employee_id WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at', org.id, meeting.id)).map((row) => ({ ...row, evidenceIds: parseJson(row.evidence_ids, []) }));
+    const messages = (await all('SELECT m.*,f.name AS from_name,t.name AS to_name FROM agent_messages m LEFT JOIN employees f ON f.id=m.from_employee_id LEFT JOIN employees t ON t.id=m.to_employee_id WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at,m.id', org.id, meeting.id)).map((row) => ({ ...row, evidenceIds: parseJson(row.evidence_ids, []) }));
     const actions = (await all('SELECT a.*,w.status AS workflow_status,e.state AS employee_state FROM action_items a LEFT JOIN workflows w ON w.id=a.workflow_id LEFT JOIN employees e ON e.id=a.employee_id WHERE a.org_id=? AND a.meeting_id=? ORDER BY a.created_at', org.id, meeting.id));
     return sendJson(res, 200, { ...meeting, agenda: parseJson(meeting.agenda, []), participantIds: parseJson(meeting.participant_ids, []), decisions: parseJson(meeting.decisions, []), briefs, messages, actionItems: actions });
   }
@@ -2723,7 +2723,7 @@ async function handleRequest(req, res) {
       FROM agent_messages m
       LEFT JOIN employees f ON f.id=m.from_employee_id AND f.org_id=m.org_id
       LEFT JOIN employees t ON t.id=m.to_employee_id AND t.org_id=m.org_id
-      WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at`, org.id, meeting.id)).map((row) => ({ ...row, evidence_ids: parseJson(row.evidence_ids, []) }));
+      WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at,m.id`, org.id, meeting.id)).map((row) => ({ ...row, evidence_ids: parseJson(row.evidence_ids, []) }));
     const validEmployees = new Set(participants);
     const participantProfiles = await Promise.all(briefs.map(async (brief) => {
       const employee = await getEmployee(org.id, brief.employee_id);
@@ -2791,6 +2791,7 @@ async function handleRequest(req, res) {
       `Discussion: ${messages.map((message) => String(message.body || '').slice(0, 300)).join(' | ')}`,
     ].join('\n').slice(0, 1500);
     const followups = [];
+    let meetingMemoryId;
     await transaction(async () => {
       const completed = await run('UPDATE meetings SET status="completed",decisions=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=? AND org_id=? AND status="in_meeting" AND meeting_worker_id=?', JSON.stringify({ positions, decisions, actions }), now(), meeting.id, org.id, meetingWorkerId);
       if (completed.changes !== 1) throw new HttpError(409, 'This meeting was claimed by another worker and will recover there.', 'meeting_lease_lost');
@@ -2812,9 +2813,10 @@ async function handleRequest(req, res) {
         }
         await run('INSERT INTO action_items(id,org_id,meeting_id,employee_id,workflow_id,title,status,created_at) VALUES(?,?,?,?,?,?,?,?)', id('action'), org.id, meeting.id, action.employeeId, workflowId, action.title, 'open', now());
       }
+      meetingMemoryId = await persistMeetingMemoryRecord({ orgId: org.id, title: `Meeting: ${meeting.title}`, body: buildMeetingMemoryBody({ agenda: parseJson(meeting.agenda, []), positions, decisions, actions, messages }), source: `meeting:${meeting.id}`, confidence: 1 });
     });
     (await event(org.id, 'meeting.completed', { meetingId: meeting.id, decisions, actionCount: actions.length }, context));
-    await storeMemory({ orgId: org.id, kind: 'meeting', title: `Meeting: ${meeting.title}`, body: buildMeetingMemoryBody({ agenda: parseJson(meeting.agenda, []), positions, decisions, actions, messages }), source: `meeting:${meeting.id}`, confidence: 1, apiKey: (await getSecret(org.id, 'openai')), onUsage: usageRecorder(org.id, 'memory.embedding') }).catch(() => {});
+    await indexPersistedMemory(meetingMemoryId, org.id, (await getSecret(org.id, 'openai')), usageRecorder(org.id, 'memory.embedding')).catch(() => {});
     for (const workflow of followups) queueWorkflow(org.id, workflow.id);
     return sendJson(res, 200, { meetingId: meeting.id, positions, decisions, actions, followupWorkflows: followups.map((workflow) => workflow.id) });
     } catch (error) {

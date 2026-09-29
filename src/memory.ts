@@ -145,7 +145,7 @@ async function validateKnownSource(orgId: string, source: string, body: string, 
     const messages = match && await all<{ body: string; kind: string; from_name: string; to_name: string }>(`SELECT m.body,m.kind,f.name AS from_name,t.name AS to_name FROM agent_messages m
       LEFT JOIN employees f ON f.id=m.from_employee_id AND f.org_id=m.org_id
       LEFT JOIN employees t ON t.id=m.to_employee_id AND t.org_id=m.org_id
-      WHERE m.org_id=? AND m.meeting_id=?`, orgId, match[1]);
+      WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at,m.id`, orgId, match[1]);
     const expected = meeting && buildMeetingMemoryBody({
       agenda: JSON.parse(meeting.agenda || '[]'),
       positions: decisionData.positions || [],
@@ -190,6 +190,39 @@ export async function storeMemory({ orgId, employeeId = null, kind = 'episodic',
     }
   }
   return (await get<MemoryResult>('SELECT id,employee_id,kind,title,body,source,confidence,created_at FROM memories WHERE id=?', memoryId));
+}
+
+export async function persistMeetingMemoryRecord({ orgId, title, body, source, confidence = 1 }: Pick<MemoryInput, 'orgId' | 'title' | 'body' | 'source' | 'confidence'>): Promise<string> {
+  if (!String(title ?? '').trim() || !String(body ?? '').trim() || !String(source ?? '').trim()) throw new Error('Memory needs a title, content, and a source.');
+  const memoryTitle = String(title).trim().slice(0, 200);
+  const memoryBody = String(body).trim().slice(0, 12000);
+  const memorySource = String(source).trim().slice(0, 500);
+  const meetingId = /^meeting:([A-Za-z0-9_-]{1,200})$/.exec(memorySource)?.[1];
+  if (!meetingId) throw new Error('Meeting memory needs a meeting source ID.');
+  const memoryId = `mem_${meetingId}`;
+  const score = Math.max(0, Math.min(1, Number(confidence) || 0));
+  await validateKnownSource(orgId, memorySource, memoryBody, memoryTitle, 'meeting');
+  await run('INSERT OR IGNORE INTO memories(id,org_id,employee_id,kind,title,body,source,confidence,embedding,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', memoryId, orgId, null, 'meeting', memoryTitle, memoryBody, memorySource, score, null, now());
+  const persisted = await get<{ id: string; org_id: string; kind: string; title: string; body: string; source: string }>('SELECT id,org_id,kind,title,body,source FROM memories WHERE id=?', memoryId);
+  if (!persisted || persisted.org_id !== orgId || persisted.kind !== 'meeting' || persisted.title !== memoryTitle || persisted.body !== memoryBody || persisted.source !== memorySource) throw new Error('Meeting memory ID conflicts with another record.');
+  return memoryId;
+}
+
+export async function indexPersistedMemory(memoryId: string, orgId: string, apiKey?: string | null, onUsage?: UsageRecorder): Promise<void> {
+  const memory = await get<MemoryRow>('SELECT * FROM memories WHERE id=? AND org_id=?', memoryId, orgId);
+  if (!memory) return;
+  const embedding = await embed(`${memory.title}\n${memory.body}`, apiKey, onUsage).catch(() => null);
+  if (!embedding) return;
+  const index = vectorIndex();
+  if (index) {
+    try {
+      await upsertVectors(index, orgId, [{ id: memory.id, values: embedding, metadata: vectorMetadata({ employeeId: memory.employee_id || undefined, kind: memory.kind, title: memory.title, source: memory.source, confidence: memory.confidence, createdAt: memory.created_at }) }]);
+      return;
+    } catch {
+      // Keep a local embedding so retrieval still works if the vector index is unavailable.
+    }
+  }
+  await run('UPDATE memories SET embedding=? WHERE id=? AND org_id=?', JSON.stringify(embedding), memoryId, orgId);
 }
 
 function cosine(a: number[], b: number[]): number {
