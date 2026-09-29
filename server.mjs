@@ -14,6 +14,7 @@ import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
 import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
 import { compileSimulationPassIf, passIfMatches } from './build/simulation-scoring.js';
+import { compileFallback, normalizedEvidence, provenanceForDraft } from './build/employee-spec-draft.js';
 import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
 import { checkPolicy, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
@@ -571,42 +572,6 @@ async function storeSpec(orgId, employee, input, userId) {
   (await run('UPDATE coworkers SET name=?,role=?,expertise=?,summary=?,updated_at=? WHERE org_id=? AND employee_id=?', spec.identity.name, spec.identity.title, JSON.stringify(spec.capabilities.map((capability) => capability.name)), [spec.mission, ...spec.responsibilities].join('\n').slice(0, 1000), now(), orgId, employee.id));
   (await event(orgId, 'employee.spec.versioned', { employeeId: employee.id, version: spec.version }, { user: { id: userId } }, employee.id));
   return { ...spec, id: specId };
-}
-
-function compileFallback(source, jobTitle, department) {
-  const lines = source.split(/\n+/).map((line) => line.replace(/^\s*[-*•\d.)]+\s*/, '').trim()).filter((line) => !/^\[Source:.*\]$/i.test(line) && line.length > 20 && line.length < 260);
-  return {
-    mission: `Deliver reliable ${jobTitle.toLowerCase()} work for ${department}.`,
-    responsibilities: [...new Set(lines)].slice(0, 8),
-    capabilities: [], successMetrics: [], tools: [], policies: [], coworkers: [],
-    evaluationPolicy: 'Pass the assigned probation simulations at the configured threshold.',
-  };
-}
-function normalizedEvidence(value) { return String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim(); }
-function provenanceForDraft(spec, sources, proposed = []) {
-  const fields = ['mission', 'responsibilities', 'successMetrics', 'capabilities', 'evaluationPolicy'];
-  const provenance = [];
-  for (const citation of Array.isArray(proposed) ? proposed.slice(0, 50) : []) {
-    const field = String(citation?.field || '');
-    const source = sources.find((item) => item.name === citation?.source);
-    const evidence = String(citation?.evidence || '').trim().slice(0, 500);
-    if (!fields.includes(field) || !source || evidence.length < 8 || !normalizedEvidence(source.text).includes(normalizedEvidence(evidence))) continue;
-    if (provenance.some((item) => item.field === field)) continue;
-    provenance.push({ field, source: source.name, evidence, confidence: 0.85 });
-  }
-  for (const field of fields) {
-    const value = spec[field];
-    if (value == null || value === '' || Array.isArray(value) && !value.length || provenance.some((item) => item.field === field)) continue;
-    const values = (Array.isArray(value) ? value : [value]).flatMap((item) => item && typeof item === 'object' ? Object.values(item) : [item]).map(String);
-    const exact = sources.flatMap((source) => values.map((text) => ({ source, text }))).find(({ source, text }) => text.length >= 8 && text.length <= 500 && normalizedEvidence(source.text).includes(normalizedEvidence(text)));
-    provenance.push(exact
-      ? { field, source: exact.source.name, evidence: exact.text, confidence: 0.95 }
-      : { field, source: 'Unattributed draft inference', confidence: 0.25 });
-  }
-  return [
-    ...['identity.name', 'identity.title', 'identity.departmentId', 'identity.managerId', 'identity.avatarId', 'profileId', 'tools', 'policies', 'coworkers'].map((field) => ({ field, source: 'Manager input', confidence: 1 })),
-    ...provenance,
-  ];
 }
 
 function fallbackToolSuggestions(sources, catalog = TOOL_CATALOG) {
