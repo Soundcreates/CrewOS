@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession } from '../lib/solari.mjs';
+import { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession } from '../lib/solari.mjs';
 
 const sessionId = 'pool-fast-1:11111111-2222-3333-4444-555555555555:org_test:1752652800000.YWJjZGVmZ2hpamts';
 const session = {
@@ -55,4 +55,12 @@ test('accepts only credential-free HTTP browser targets', () => {
   assert.equal(validatePublicBrowserTarget('https://example.com/path').hostname, 'example.com');
   assert.throws(() => validatePublicBrowserTarget('file:///etc/passwd'), /HTTP or HTTPS/);
   assert.throws(() => validatePublicBrowserTarget('https://user:password@example.com'), /without embedded credentials/);
+});
+
+test('blocks private, loopback, and link-local browser destinations', async () => {
+  for (const address of ['0.0.0.0', '10.0.0.1', '127.0.0.1', '169.254.169.254', '192.168.1.1', '::1', 'fc00::1', 'fe80::1', '::ffff:127.0.0.1']) assert.equal(isPrivateAddress(address), true, address);
+  assert.equal(isPrivateAddress('8.8.8.8'), false);
+  await assert.rejects(assertPublicHost('localhost'), /Private network targets/);
+  await assert.rejects(assertPublicHost('127.0.0.1'), /Private network targets/);
+  await assertPublicHost('8.8.8.8');
 });
