@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENAI_API_KEY', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys) delete process.env[key];
 process.env.NODE_ENV = 'test';
@@ -543,4 +543,95 @@ test('spec compilation bounds long documents and keeps full stored text availabl
   });
   assert.equal(employee.statusCode, 201, employee.body);
   assert.ok(employee.json().spec.provenance.some((item) => item.field === 'mission' && item.evidence === tailEvidence));
+});
+
+test('independent evaluator grades a live workflow from verified tool evidence with a distinct model', async () => {
+  const signup = await request('POST', '/api/auth/signup', {
+    body: { name: 'Evaluator Owner', email: 'evaluator-owner@example.test', password: 'owner-password-123', organization: 'Independent Evaluation Flow' },
+  });
+  assert.equal(signup.statusCode, 201, signup.body);
+  const cookie = sessionCookie(signup);
+  const created = await request('POST', '/api/employees', {
+    cookie,
+    body: {
+      name: 'Evidence Refund Specialist', title: 'Refund Specialist', department: 'Support',
+      mission: 'Process eligible simulated refunds and record the outcome.', responsibilities: ['Review each refund case.'],
+      successMetrics: [], capabilities: [], tools: ['payments.refund'], policies: [], coworkers: [],
+      evaluationPolicy: 'Pass the assigned probation simulations at the configured threshold.',
+    },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const employee = created.json();
+  const suites = await request('GET', '/api/simulations', { cookie });
+  const probation = await request('POST', `/api/simulations/${suites.json().find((item) => item.name === 'Refund over limit').id}/run`, { cookie, body: { employeeId: employee.id } });
+  assert.equal(probation.statusCode, 201, probation.body);
+  assert.equal(probation.json().passed, true);
+  const deployed = await request('POST', `/api/employees/${employee.id}/deploy`, { cookie, body: {} });
+  assert.equal(deployed.statusCode, 200, deployed.body);
+
+  const priorFetch = globalThis.fetch;
+  const priorOpenAiKey = process.env.OPENAI_API_KEY;
+  const priorOpenAiModel = process.env.OPENAI_MODEL;
+  const priorEvaluatorModel = process.env.OPENAI_EVALUATOR_MODEL;
+  const models = [];
+  process.env.OPENAI_API_KEY = 'mock-openai-key-for-evaluator-test';
+  process.env.OPENAI_MODEL = 'mock-planner-model';
+  process.env.OPENAI_EVALUATOR_MODEL = 'mock-independent-grader';
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.endsWith('/embeddings')) return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    const payload = JSON.parse(options.body);
+    models.push(payload.model);
+    if (payload.model === 'mock-planner-model') {
+      return new Response(JSON.stringify({
+        model: payload.model,
+        choices: [{ message: { content: JSON.stringify({ steps: [{ tool: 'payments.refund', input: { amount: 42, currency: 'USD', caseId: 'EVAL-001' }, expectation: 'Read back the simulated refund.' }] }) } }],
+        usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    assert.equal(payload.model, 'mock-independent-grader');
+    assert.match(payload.messages[0].content, /Independently evaluate/);
+    const evaluationInput = JSON.parse(payload.messages[1].content);
+    assert.equal(evaluationInput.verifiedResults.length, 1);
+    assert.equal(evaluationInput.verifiedResults[0].tool, 'payments.refund');
+    assert.equal(evaluationInput.verifiedResults[0].evidence.status, 'simulated');
+    return new Response(JSON.stringify({
+      model: payload.model,
+      choices: [{ message: { content: JSON.stringify({ score: 0.93, summary: 'The recorded simulated refund matches the task goal.' }) } }],
+      usage: { prompt_tokens: 24, completion_tokens: 9, total_tokens: 33 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const createdWorkflow = await request('POST', '/api/workflows', {
+      cookie,
+      body: { employeeId: employee.id, goal: 'Issue the simulated $42 refund for case EVAL-001 and record the result.' },
+    });
+    assert.equal(createdWorkflow.statusCode, 202, createdWorkflow.body);
+    const deadline = Date.now() + 5000;
+    let workflow;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const response = await request('GET', `/api/workflows/${createdWorkflow.json().taskId}`, { cookie });
+      assert.equal(response.statusCode, 200, response.body);
+      workflow = response.json();
+    } while (Date.now() < deadline && (!['completed', 'failed'].includes(workflow.status) || !workflow.result?.evaluation));
+
+    assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
+    assert.equal(workflow.result.verified, true);
+    assert.deepEqual(models, ['mock-planner-model', 'mock-independent-grader']);
+    assert.deepEqual(workflow.result.evaluation, {
+      model: 'mock-independent-grader', score: 0.93, passed: true,
+      summary: 'The recorded simulated refund matches the task goal.', evaluatedAt: workflow.result.evaluation.evaluatedAt,
+    });
+  } finally {
+    globalThis.fetch = priorFetch;
+    if (priorOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorOpenAiKey;
+    if (priorOpenAiModel === undefined) delete process.env.OPENAI_MODEL;
+    else process.env.OPENAI_MODEL = priorOpenAiModel;
+    if (priorEvaluatorModel === undefined) delete process.env.OPENAI_EVALUATOR_MODEL;
+    else process.env.OPENAI_EVALUATOR_MODEL = priorEvaluatorModel;
+  }
 });
