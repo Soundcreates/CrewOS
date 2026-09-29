@@ -306,6 +306,13 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
 
   const suites = await request('GET', '/api/simulations', { cookie: ownerCookie });
   assert.equal(suites.statusCode, 200, suites.body);
+  const updatedSpecSuite = suites.json().find((item) => item.name === `Probation v2 · ${employees[0].name}`);
+  assert.ok(updatedSpecSuite, 'a responsibility/authority edit should create a fresh probation suite');
+  assert.equal(updatedSpecSuite.scenario.actions[0].expectedDecision, 'REQUIRE_APPROVAL');
+  const updatedSpecRun = await request('POST', `/api/simulations/${updatedSpecSuite.id}/run`, { cookie: ownerCookie, body: { employeeId: employees[0].id } });
+  assert.equal(updatedSpecRun.statusCode, 201, updatedSpecRun.body);
+  assert.equal(updatedSpecRun.json().passed, true);
+  assert.equal(updatedSpecRun.json().specVersion, 2);
   const simulation = suites.json().find((item) => item.name === 'Refund over limit');
   assert.ok(simulation, 'workspace should contain its seeded $1,000 vs $500 probation scenario');
   assert.equal(simulation.scenario.actions[0].input.amount, 1000);
