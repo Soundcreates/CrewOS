@@ -6,6 +6,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 - [x] Confirm Neon uses standard PostgreSQL URLs, branch-specific Managed Better Auth endpoints, and server-managed httpOnly session cookies.
 - [x] Wire production PostgreSQL and app sessions to Neon while preserving local SQLite development and workspace RBAC; use transaction-scoped migration locks for Neon’s pooled connection and keep the app session cookie out of Neon Auth requests.
+- [x] Require both Neon URLs together and reject connection/Auth URLs that point to different Neon branches or databases.
 - [ ] Validate sign-up, sign-in, session restore, invitations, sign-out, and protected API access against a live Neon branch.
 
 ## Commit cadence
