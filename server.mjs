@@ -2311,12 +2311,17 @@ async function handleRequest(req, res) {
   const toolRunReplay = pathMatch(path, /^\/api\/tool-runs\/([^/]+)\/replay$/);
   if (toolRunReplay && method === 'GET') {
     requireRole(context, 'manager');
-    const toolRun = (await get('SELECT tool,input,output,status,duration_ms,created_at FROM tool_runs WHERE id=? AND org_id=?', toolRunReplay[0], org.id));
+    const toolRun = (await get('SELECT workflow_id,step_index,tool,input,output,status,duration_ms,created_at FROM tool_runs WHERE id=? AND org_id=?', toolRunReplay[0], org.id));
     if (!toolRun) throw new HttpError(404, 'Tool run not found.');
     const input = parseJson(toolRun.input, {});
     const output = parseJson(toolRun.output, {});
-    if (replayableBrowserTools.has(toolRun.tool) && toolRun.status === 'completed' && output.sessionId) {
-      const replay = await getSolariReplayUrl((await getSecret(org.id, 'solari')), output.sessionId);
+    let replaySessionId = replayableBrowserTools.has(toolRun.tool) && toolRun.status === 'completed' ? output.sessionId : null;
+    if (!replaySessionId && toolRun.tool === 'solari.browser.interact' && toolRun.status === 'failed' && toolRun.workflow_id && Number.isInteger(toolRun.step_index)) {
+      const previousOpen = await get("SELECT output FROM tool_runs WHERE org_id=? AND workflow_id=? AND tool='solari.browser.open' AND status='completed' AND step_index<? AND output IS NOT NULL ORDER BY step_index DESC LIMIT 1", org.id, toolRun.workflow_id, toolRun.step_index);
+      replaySessionId = parseJson(previousOpen?.output, {})?.sessionId || null;
+    }
+    if (replaySessionId) {
+      const replay = await getSolariReplayUrl((await getSecret(org.id, 'solari')), replaySessionId);
       let replayUrl;
       try { replayUrl = new URL(replay.url); } catch { throw new HttpError(502, 'Solari returned an invalid replay URL.'); }
       if (replayUrl.protocol !== 'https:' || replayUrl.username || replayUrl.password) throw new HttpError(502, 'Solari returned an invalid replay URL.');

@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys) delete process.env[key];
 process.env.NODE_ENV = 'test';
@@ -14,11 +14,14 @@ process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'hire-meeting-flow.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
 process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
+process.env.APP_MASTER_KEY = 'offline-acceptance-test-master-key';
+process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.mock';
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => { throw new Error(`Unexpected external request in offline acceptance test: ${String(input)}`); };
 const { handleHttpRequest } = await import('../server.mjs');
 const { closeDatabase, run: runDb } = await import('../lib/db.mjs');
+const { storeSecret } = await import('../lib/secrets.mjs');
 
 after(async () => {
   await closeDatabase();
@@ -395,6 +398,28 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(otherMeetings.statusCode, 200, otherMeetings.body);
   assert.ok(!otherMeetings.json().some((item) => item.id === scheduled.json().id));
   assert.equal((await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: otherCookie })).statusCode, 404);
+
+  await storeSecret(orgId, ownerSignup.json().user.id, 'solari', 'offline-solari-test-key');
+  const replayWorkflowId = 'workflow_failed_browser_interaction_replay';
+  const replayTimestamp = new Date().toISOString();
+  await runDb('INSERT INTO workflows(id,org_id,employee_id,created_by,goal,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)', replayWorkflowId, orgId, employees[0].id, ownerSignup.json().user.id, 'Open and interact with a browser', 'failed', replayTimestamp, replayTimestamp);
+  for (const [stepIndex, sessionId] of [[0, 'browser-session-old'], [2, 'browser-session-current']]) {
+    await runDb('INSERT INTO tool_runs(id,org_id,workflow_id,step_index,tool,input,output,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)', `browser-open-${stepIndex}`, orgId, replayWorkflowId, stepIndex, 'solari.browser.open', '{}', JSON.stringify({ sessionId }), 'completed', replayTimestamp);
+  }
+  await runDb('INSERT INTO tool_runs(id,org_id,workflow_id,step_index,tool,input,output,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)', 'browser-interact-failed', orgId, replayWorkflowId, 3, 'solari.browser.interact', JSON.stringify({ actions: [{ action: 'click', selector: '#save' }] }), JSON.stringify({ error: 'Expected text was not visible.' }), 'failed', replayTimestamp);
+  const replayRequests = [];
+  globalThis.fetch = async (input) => {
+    replayRequests.push(new URL(input));
+    return new Response(JSON.stringify({ url: 'https://replay.example/session' }), { headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const replay = await request('GET', '/api/tool-runs/browser-interact-failed/replay', { cookie: ownerCookie });
+    assert.equal(replay.statusCode, 302, replay.body);
+    assert.equal(replay.getHeader('location'), 'https://replay.example/session');
+    assert.equal(replayRequests[0].pathname, '/sessions/browser-session-current/replay-url');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test('meeting orchestration persists assigned actions and queues follow-up work for an active employee', async () => {
