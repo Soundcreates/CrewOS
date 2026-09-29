@@ -142,7 +142,7 @@ async function validateKnownSource(orgId: string, source: string, body: string, 
     const match = /^meeting:([^:]+)$/.exec(source);
     const meeting = match && await get<{ status: string; title: string; agenda: string; decisions: string }>('SELECT status,title,agenda,decisions FROM meetings WHERE id=? AND org_id=?', match[1], orgId);
     const decisionData = meeting ? JSON.parse(meeting.decisions || '{}') : {};
-    const messages = match && await all<{ body: string; kind: string; from_name: string; to_name: string }>(`SELECT m.body,m.kind,f.name AS from_name,t.name AS to_name FROM agent_messages m
+    const messages = match && await all<{ body: string; kind: string; type: string; delegation_goal: string | null; from_name: string; to_name: string }>(`SELECT m.body,m.kind,m.type,m.delegation_goal,f.name AS from_name,t.name AS to_name FROM agent_messages m
       LEFT JOIN employees f ON f.id=m.from_employee_id AND f.org_id=m.org_id
       LEFT JOIN employees t ON t.id=m.to_employee_id AND t.org_id=m.org_id
       WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at,m.id`, orgId, match[1]);

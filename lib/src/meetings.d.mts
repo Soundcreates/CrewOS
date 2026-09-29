@@ -9,6 +9,10 @@ export interface MeetingPosition {
 
 export interface MeetingMessage {
   kind?: string;
+  type?: string;
+  delegation_goal?: string | null;
+  delegationGoal?: string | null;
+  content?: string;
   body?: string;
   from_name?: string | null;
   to_name?: string | null;

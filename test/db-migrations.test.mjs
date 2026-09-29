@@ -16,6 +16,7 @@ const migrationVersions = [
   'neon-auth-user-link',
   'neon-signup-intents',
   'meeting-worker-leases',
+  'structured-agent-delegation',
 ];
 
 function initializeDatabase(filename) {
@@ -84,6 +85,9 @@ test('fresh startup records ordered migrations and reruns without changing histo
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_users_auth_user_id'").get());
     assert.ok(database.prepare('PRAGMA table_info(users)').all().some((row) => row.name === 'auth_user_id'));
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='signup_intents'").get());
+    assert.deepEqual(new Set(database.prepare('PRAGMA table_info(agent_messages)').all().map((row) => row.name)), new Set([
+      'id', 'org_id', 'meeting_id', 'from_employee_id', 'to_employee_id', 'body', 'evidence_ids', 'kind', 'type', 'delegation_goal', 'delegation_status', 'workflow_id', 'created_at',
+    ]));
     database.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -135,6 +139,10 @@ test('legacy SQLite schema upgrades columns and snapshots existing simulation ru
     assert.ok(columns('workflows').includes('lease_expires_at'));
     assert.ok(columns('meetings').includes('meeting_worker_id'));
     assert.ok(columns('meetings').includes('meeting_lease_expires_at'));
+    assert.ok(columns('agent_messages').includes('type'));
+    assert.ok(columns('agent_messages').includes('delegation_goal'));
+    assert.ok(columns('agent_messages').includes('delegation_status'));
+    assert.ok(columns('agent_messages').includes('workflow_id'));
     assert.ok(columns('simulations').includes('version'));
     assert.ok(columns('simulation_runs').includes('suite_snapshot'));
     assert.ok(columns('tool_runs').includes('retry_at'));

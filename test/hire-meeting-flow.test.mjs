@@ -336,6 +336,49 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
     assert.equal(deployed.json().state, 'active');
   }
 
+  const delegationEvidence = (await request('GET', '/api/memories', { cookie: ownerCookie })).json()[0];
+  assert.ok(delegationEvidence, 'delegation evidence should come from a saved workspace memory');
+  const missingDelegationGoal = await request('POST', '/api/messages', { cookie: ownerCookie, body: { type: 'delegation_request', fromEmployeeId: employees[0].id, toEmployeeId: employees[1].id, body: 'A task needs review.' } });
+  assert.equal(missingDelegationGoal.statusCode, 400);
+  const selfDelegation = await request('POST', '/api/messages', { cookie: ownerCookie, body: { type: 'delegation_request', fromEmployeeId: employees[0].id, toEmployeeId: employees[0].id, body: 'A task needs review.', requestedGoal: 'Review the task.' } });
+  assert.equal(selfDelegation.statusCode, 400);
+  const delegation = await request('POST', '/api/messages', {
+    cookie: ownerCookie,
+    body: {
+      type: 'delegation_request',
+      fromEmployeeId: employees[0].id,
+      toEmployeeId: employees[1].id,
+      content: 'Please process the approved case and record the outcome.',
+      requestedGoal: 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.',
+      evidenceIds: [delegationEvidence.id],
+    },
+  });
+  assert.equal(delegation.statusCode, 201, delegation.body);
+  assert.equal(delegation.json().type, 'delegation_request');
+  assert.equal(delegation.json().content, 'Please process the approved case and record the outcome.');
+  assert.equal(delegation.json().status, 'pending');
+  const recordedDelegation = (await request('GET', '/api/messages', { cookie: ownerCookie })).json().find((item) => item.id === delegation.json().id);
+  assert.equal(recordedDelegation.delegationGoal, 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.');
+  assert.equal(recordedDelegation.content, 'Please process the approved case and record the outcome.');
+  assert.deepEqual(recordedDelegation.evidenceIds, [delegationEvidence.id]);
+  const acceptedDelegation = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
+  assert.equal(acceptedDelegation.statusCode, 202, acceptedDelegation.body);
+  assert.equal(acceptedDelegation.json().status, 'accepted');
+  assert.equal(acceptedDelegation.json().employeeId, employees[1].id);
+  const linkedDelegation = (await request('GET', '/api/messages', { cookie: ownerCookie })).json().find((item) => item.id === delegation.json().id);
+  assert.equal(linkedDelegation.workflowId, acceptedDelegation.json().workflowId);
+  assert.equal(linkedDelegation.delegationStatus, 'accepted');
+  const delegatedWorkflow = await request('GET', `/api/workflows/${acceptedDelegation.json().workflowId}`, { cookie: ownerCookie });
+  assert.equal(delegatedWorkflow.statusCode, 200, delegatedWorkflow.body);
+  assert.equal(delegatedWorkflow.json().employee_id, employees[1].id);
+  assert.equal(delegatedWorkflow.json().goal, 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.');
+  const delegatedCompletion = await waitForWorkflow(ownerCookie, acceptedDelegation.json().workflowId);
+  assert.equal(delegatedCompletion.status, 'completed', delegatedCompletion.error || JSON.stringify(delegatedCompletion));
+  assert.equal(delegatedCompletion.result.verified, true);
+  assert.equal(delegatedCompletion.plan[0].tool, 'payments.refund');
+  const duplicateAcceptance = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
+  assert.equal(duplicateAcceptance.statusCode, 409);
+
   const scheduled = await request('POST', '/api/meetings', {
     cookie: ownerCookie,
     body: {
@@ -356,10 +399,33 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.ok(prepared.json().briefs.every((brief) => brief.brief.includes('Refund requests over $500')));
 
   await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'discussing', staleTimestamp, scheduled.json().id);
-  const discussion = await request('POST', `/api/meetings/${scheduled.json().id}/discuss`, { cookie: ownerCookie, body: {} });
+  const priorDiscussionFetch = globalThis.fetch;
+  const priorDiscussionKey = process.env.OPENAI_API_KEY;
+  let discussionCall = 0;
+  process.env.OPENAI_API_KEY = 'offline-delegation-test-key';
+  globalThis.fetch = async (input, options = {}) => {
+    const endpoint = String(input);
+    if (!endpoint.endsWith('/chat/completions')) throw new Error(`Unexpected delegation test request: ${endpoint}`);
+    const context = JSON.parse(JSON.parse(options.body).messages[1].content);
+    const answer = discussionCall++ === 0
+      ? { type: 'delegation_request', toEmployeeId: employees[1].id, content: 'Please process this already approved test refund.', requestedGoal: 'Process the approved $500 refund for case DELEGATED-AI-500 and record the verified outcome.', evidenceIds: context.privateBrief.memoryIds }
+      : { type: 'message', toEmployeeId: employees[0].id, content: 'I will review the cited refund policy.', evidenceIds: context.privateBrief.memoryIds };
+    return { ok: true, status: 200, json: async () => ({ model: 'gpt-4o-mini', usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 }, choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+  };
+  let discussion;
+  try { discussion = await request('POST', `/api/meetings/${scheduled.json().id}/discuss`, { cookie: ownerCookie, body: {} }); }
+  finally {
+    globalThis.fetch = priorDiscussionFetch;
+    if (priorDiscussionKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorDiscussionKey;
+  }
   assert.equal(discussion.statusCode, 200, discussion.body);
   assert.equal(discussion.json().generated, 2);
   assert.equal(discussion.json().messages.length, 2);
+  const proposedDelegation = discussion.json().messages.find((message) => message.type === 'delegation_request');
+  assert.equal(proposedDelegation.to_employee_id, employees[1].id);
+  assert.equal(proposedDelegation.delegationGoal, 'Process the approved $500 refund for case DELEGATED-AI-500 and record the verified outcome.');
+  assert.ok(proposedDelegation.evidenceIds.length > 0);
 
   await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'in_meeting', staleTimestamp, scheduled.json().id);
   await runDb("CREATE TRIGGER fail_meeting_memory BEFORE INSERT ON memories WHEN NEW.source LIKE 'meeting:%' BEGIN SELECT RAISE(ABORT, 'injected meeting memory write failure'); END");
@@ -384,6 +450,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   const priorMeetingMemory = (await request('GET', '/api/memories', { cookie: ownerCookie })).json().find((memory) => memory.kind === 'meeting' && memory.source === `meeting:${scheduled.json().id}`);
   assert.ok(priorMeetingMemory, 'completed meeting should persist a source-grounded meeting memory');
   assert.equal(priorMeetingMemory.id, `mem_${scheduled.json().id}`, 'meeting memory uses a stable, idempotent record ID');
+  assert.ok(priorMeetingMemory.body.includes('Delegation request awaiting manager review: Process the approved $500 refund for case DELEGATED-AI-500'));
 
   const followupActions = await Promise.all(employees.map(async (employee, index) => request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
     cookie: ownerCookie,

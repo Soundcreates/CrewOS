@@ -144,7 +144,9 @@ CREATE TABLE IF NOT EXISTS agent_messages (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   meeting_id TEXT REFERENCES meetings(id) ON DELETE SET NULL,
   from_employee_id TEXT REFERENCES employees(id) ON DELETE SET NULL, to_employee_id TEXT REFERENCES employees(id) ON DELETE SET NULL,
-  body TEXT NOT NULL, evidence_ids TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL
+  body TEXT NOT NULL, evidence_ids TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'manual',
+  type TEXT NOT NULL DEFAULT 'message', delegation_goal TEXT, delegation_status TEXT NOT NULL DEFAULT '',
+  workflow_id TEXT REFERENCES workflows(id) ON DELETE SET NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS action_items (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -386,6 +388,29 @@ const migrations = [
     postgres: async (client) => {
       await client.query('ALTER TABLE meetings ADD COLUMN IF NOT EXISTS meeting_worker_id TEXT');
       await client.query('ALTER TABLE meetings ADD COLUMN IF NOT EXISTS meeting_lease_expires_at TEXT');
+    },
+  },
+  {
+    version: 9,
+    name: 'structured-agent-delegation',
+    sqlite: () => {
+      const columns = new Set(db.prepare('PRAGMA table_info(agent_messages)').all().map((row) => row.name));
+      for (const [column, declaration] of [
+        ['type', "TEXT NOT NULL DEFAULT 'message'"],
+        ['delegation_goal', 'TEXT'],
+        ['delegation_status', "TEXT NOT NULL DEFAULT ''"],
+        ['workflow_id', 'TEXT REFERENCES workflows(id) ON DELETE SET NULL'],
+      ]) {
+        if (!columns.has(column)) db.exec(`ALTER TABLE agent_messages ADD COLUMN ${column} ${declaration}`);
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_agent_delegation_status ON agent_messages(org_id,type,delegation_status,created_at)');
+    },
+    postgres: async (client) => {
+      await client.query("ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'message'");
+      await client.query('ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS delegation_goal TEXT');
+      await client.query("ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS delegation_status TEXT NOT NULL DEFAULT ''");
+      await client.query('ALTER TABLE agent_messages ADD COLUMN IF NOT EXISTS workflow_id TEXT REFERENCES workflows(id) ON DELETE SET NULL');
+      await client.query('CREATE INDEX IF NOT EXISTS idx_agent_delegation_status ON agent_messages(org_id,type,delegation_status,created_at)');
     },
   },
 ];
