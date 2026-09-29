@@ -6,7 +6,10 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 - [x] Inspect repository history; this worktree had no commits and all project files were untracked.
 - [x] Commit local database, build output, and secret-file ignore rules (`aaf8281`).
-- [~] Add the existing implementation through focused documentation, backend, frontend, and follow-up feature commits.
+- [x] Commit the research report, architecture, scope checklist, README, and demo guide (`0acf0dc`).
+- [~] Commit the backend baseline with its tests and current static UI as a focused application change.
+- [ ] Commit the React dashboard/build integration separately after its production build passes.
+- [ ] Commit the TypeScript migrations and report-gap fixes in focused follow-up changes.
 - [ ] Review commit history and confirm runtime data and secrets remain untracked.
 
 - [x] Read the report and inspect the starting worktree.
@@ -22,7 +25,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 ## Report technology alignment
 
-- [~] EmployeeSpec now has a typed runtime contract and builder compiled to Node-compatible ESM before npm start/dev/test; remaining backend services are JavaScript, so the full TypeScript migration is incomplete.
+- [~] EmployeeSpec has a typed runtime contract and builder compiled to Node-compatible ESM before npm start/dev/test. The broader migration is in progress: the policy engine is ported and the memory/context engine is the current port; other backend services remain JavaScript.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
 - [ ] Dashboard is vanilla JavaScript; the report specifies React or Next.js.
