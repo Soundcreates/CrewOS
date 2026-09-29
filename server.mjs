@@ -856,7 +856,7 @@ function queueWorkflow(orgId, workflowId) {
       const attempted = (await all('SELECT tool,status FROM tool_runs WHERE org_id=? AND workflow_id=? ORDER BY created_at', orgId, workflowId)).map((step) => `${step.tool} (${step.status})`).join('; ').slice(0, 1500);
       await storeWorkflowOutcomeMemory(orgId, workflow.employee_id, workflowId, workflow.goal, 'failed', `Reason: ${reason.slice(0, 500)}${attempted ? `\nAttempted actions: ${attempted}` : ''}`);
     }
-    await (await closeWorkflowBrowserSession(orgId, workflowId)).catch(() => {});
+    await closeWorkflowBrowserSession(orgId, workflowId).catch(() => {});
   }).catch((error) => {
     console.error('[CrewOS] workflow failure handling failed:', error.message);
   }).finally(() => scheduledWorkflows.delete(key)); });
@@ -1146,7 +1146,7 @@ async function executeClaimedWorkflow(orgId, workflowId) {
   const result = { goal: workflow.goal, steps: results, verified: true };
   (await updateWorkflow(workflowId, orgId, { status: 'completed', result, input_requests: {}, finished_at: now(), updated_at: now() }));
   (await event(orgId, 'workflow.completed', { goal: workflow.goal, stepCount: steps.length }, {}, employee.id, workflowId));
-  await (await closeWorkflowBrowserSession(orgId, workflowId)).catch(() => {});
+  await closeWorkflowBrowserSession(orgId, workflowId).catch(() => {});
   try {
     const evaluation = await gradeWorkflow(orgId, workflow, employee, results);
     if (evaluation) {
@@ -2061,7 +2061,7 @@ async function handleRequest(req, res) {
     (await updateWorkflow(workflow.id, org.id, { input_responses: responses, input_requests: {}, status: body.approved ? 'queued' : 'failed', error: body.approved ? null : 'A manager rejected this action.', updated_at: now(), finished_at: body.approved ? null : now() }));
     (await event(org.id, body.approved ? 'approval.granted' : 'approval.rejected', { requestKey, note: responses[requestKey].note }, context, workflow.employee_id, workflow.id));
     if (body.approved) queueWorkflow(org.id, workflow.id);
-    else await (await closeWorkflowBrowserSession(org.id, workflow.id)).catch(() => {});
+    else await closeWorkflowBrowserSession(org.id, workflow.id).catch(() => {});
     return sendJson(res, 200, workflowTask((await getWorkflow(org.id, workflow.id))));
   }
   const cancelWorkflow = pathMatch(path, /^\/api\/workflows\/([^/]+)\/cancel$/);
@@ -2072,7 +2072,7 @@ async function handleRequest(req, res) {
     (await updateWorkflow(workflow.id, org.id, { status: 'cancelled', finished_at: now(), updated_at: now() }));
     (await event(org.id, 'workflow.cancelled', {}, context, workflow.employee_id, workflow.id));
     await cancelExternalMcpTask(org.id, workflow, context);
-    await (await closeWorkflowBrowserSession(org.id, workflow.id)).catch(() => {});
+    await closeWorkflowBrowserSession(org.id, workflow.id).catch(() => {});
     return sendJson(res, 200, workflowTask((await getWorkflow(org.id, workflow.id))));
   }
 
@@ -2630,7 +2630,7 @@ async function handleRequest(req, res) {
       }
     });
     (await event(org.id, 'meeting.completed', { meetingId: meeting.id, decisions, actionCount: actions.length }, context));
-    await (await storeMemory({ orgId: org.id, kind: 'meeting', title: `Meeting: ${meeting.title}`, body: buildMeetingMemoryBody({ agenda: parseJson(meeting.agenda, []), positions, decisions, actions, messages }), source: `meeting:${meeting.id}`, confidence: 1, apiKey: (await getSecret(org.id, 'openai')), onUsage: usageRecorder(org.id, 'memory.embedding') })).catch(() => {});
+    await storeMemory({ orgId: org.id, kind: 'meeting', title: `Meeting: ${meeting.title}`, body: buildMeetingMemoryBody({ agenda: parseJson(meeting.agenda, []), positions, decisions, actions, messages }), source: `meeting:${meeting.id}`, confidence: 1, apiKey: (await getSecret(org.id, 'openai')), onUsage: usageRecorder(org.id, 'memory.embedding') }).catch(() => {});
     for (const workflow of followups) queueWorkflow(org.id, workflow.id);
     return sendJson(res, 200, { meetingId: meeting.id, positions, decisions, actions, followupWorkflows: followups.map((workflow) => workflow.id) });
     } catch (error) {
@@ -3047,7 +3047,7 @@ async function handleMcp(body, context, org, res, headers = {}) {
       (await event(org.id, 'workflow.cancelled', { source: 'mcp.tasks/cancel' }, context, workflow.employee_id, workflow.id));
       await cancelExternalMcpTask(org.id, workflow, context);
     }
-    await (await closeWorkflowBrowserSession(org.id, workflow.id)).catch(() => {});
+    await closeWorkflowBrowserSession(org.id, workflow.id).catch(() => {});
     return rpc({ resultType: 'complete' });
   }
   return rpcError(-32601, `Method not found: ${method}`);

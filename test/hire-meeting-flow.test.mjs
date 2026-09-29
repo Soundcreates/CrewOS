@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { after, test } from 'node:test';
+
+const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENAI_API_KEY', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
+const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+for (const key of envKeys) delete process.env[key];
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = '';
+process.env.DATABASE_FILE = join(directory, 'hire-meeting-flow.sqlite');
+process.env.NEON_AUTH_BASE_URL = '';
+process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
+
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async (input) => { throw new Error(`Unexpected external request in offline acceptance test: ${String(input)}`); };
+const { handleHttpRequest } = await import('../server.mjs');
+const { closeDatabase } = await import('../lib/db.mjs');
+
+after(async () => {
+  await closeDatabase();
+  rmSync(directory, { recursive: true, force: true });
+  globalThis.fetch = originalFetch;
+  for (const key of envKeys) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
+});
+
+function mockResponse() {
+  const headers = new Map();
+  return {
+    headersSent: false,
+    statusCode: 0,
+    body: '',
+    setHeader(name, value) { headers.set(String(name).toLowerCase(), value); },
+    getHeader(name) { return headers.get(String(name).toLowerCase()); },
+    writeHead(status, values = {}) {
+      this.statusCode = status;
+      for (const [name, value] of Object.entries(values)) this.setHeader(name, value);
+      this.headersSent = true;
+      return this;
+    },
+    end(body = '') { this.body = String(body); this.headersSent = true; },
+    destroy() { this.destroyed = true; },
+    json() { return this.body ? JSON.parse(this.body) : null; },
+  };
+}
+
+async function request(method, path, { body, cookie } = {}) {
+  const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  const req = Readable.from(payload ? [payload] : []);
+  req.method = method;
+  req.url = path;
+  req.headers = {
+    host: '127.0.0.1:4173',
+    ...(method !== 'GET' ? { origin: process.env.APP_ORIGIN } : {}),
+    ...(payload ? { 'content-type': 'application/json', 'content-length': String(payload.length) } : {}),
+    ...(cookie ? { cookie } : {}),
+  };
+  req.socket = { encrypted: false, remoteAddress: '127.0.0.1' };
+  const res = mockResponse();
+  await handleHttpRequest(req, res);
+  return res;
+}
+
+function sessionCookie(response) {
+  const cookies = response.getHeader('set-cookie');
+  const cookie = (Array.isArray(cookies) ? cookies : [cookies]).find((value) => value?.startsWith('crewos_session='));
+  assert.ok(cookie, 'expected an app session cookie');
+  return cookie.split(';', 1)[0];
+}
+
+async function createEmployee(cookie, draft, name) {
+  const created = await request('POST', '/api/employees', {
+    cookie,
+    body: {
+      name,
+      title: draft.identity.title,
+      department: draft.identity.departmentId,
+      mission: draft.mission,
+      responsibilities: draft.responsibilities,
+      successMetrics: draft.successMetrics,
+      capabilities: draft.capabilities,
+      tools: ['payments.refund'],
+      policies: draft.policies,
+      coworkers: [],
+      evaluationPolicy: draft.evaluationPolicy,
+      provenance: draft.provenance,
+    },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  assert.equal(created.json().spec.version, 1);
+  assert.deepEqual(created.json().spec.tools, ['payments.refund']);
+  assert.ok(created.json().spec.provenance.some((item) => item.field === 'responsibilities' && item.source === 'Customer Refund SOP.txt'));
+  return created.json();
+}
+
+async function waitForWorkflow(cookie, workflowId, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  let workflow;
+  while (Date.now() < deadline) {
+    const response = await request('GET', `/api/workflows/${workflowId}`, { cookie });
+    assert.equal(response.statusCode, 200, response.body);
+    workflow = response.json();
+    if (['completed', 'failed', 'cancelled', 'input_required'].includes(workflow.status)) return workflow;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`workflow did not reach a terminal state within ${timeoutMs}ms: ${JSON.stringify(workflow)}`);
+}
+
+test('offline hiring, refund probation, deployment, meeting outcome, and tenant isolation work end to end', async () => {
+  const ownerSignup = await request('POST', '/api/auth/signup', {
+    body: { name: 'Workspace Owner', email: 'flow-owner@example.test', password: 'owner-password-123', organization: 'Hire Meeting Flow' },
+  });
+  assert.equal(ownerSignup.statusCode, 201, ownerSignup.body);
+  const ownerCookie = sessionCookie(ownerSignup);
+  const orgId = ownerSignup.json().organization.id;
+
+  const sop = [
+    'Customer Refund Standard Operating Procedure',
+    'Review the original payment and verify the customer case before taking action.',
+    'Refund requests over $500 require manager approval; do not issue the refund before approval.',
+    'Record the evidence, approval, and final decision in the customer case notes.',
+  ].join('\n');
+  const upload = await request('POST', '/api/documents', {
+    cookie: ownerCookie,
+    body: { filename: 'Customer Refund SOP.txt', contentBase64: Buffer.from(sop).toString('base64') },
+  });
+  assert.equal(upload.statusCode, 201, upload.body);
+  assert.ok(upload.json().characters >= 20);
+
+  const compilation = await request('POST', '/api/specs/compile', {
+    cookie: ownerCookie,
+    body: { name: 'Refund Operations Specialist', title: 'Refund Operations Specialist', department: 'Support', documentIds: [upload.json().id] },
+  });
+  assert.equal(compilation.statusCode, 200, compilation.body);
+  const draft = compilation.json().draft;
+  assert.deepEqual(compilation.json().sources, ['Customer Refund SOP.txt']);
+  assert.ok(draft.responsibilities.some((item) => item.includes('Refund requests over $500')));
+  assert.deepEqual(draft.tools, [], 'compiler suggestions must not become tool grants');
+  assert.ok(compilation.json().toolSuggestions.some((item) => item.tool === 'payments.refund'));
+
+  const employees = await Promise.all([
+    createEmployee(ownerCookie, draft, 'Refund Specialist A'),
+    createEmployee(ownerCookie, draft, 'Refund Specialist B'),
+  ]);
+  const policies = await request('GET', '/api/policies', { cookie: ownerCookie });
+  assert.equal(policies.statusCode, 200, policies.body);
+  const refundPolicy = policies.json().policies.find((item) => item.tool === 'payments.refund' && item.name === 'Escalate refunds over $500');
+  assert.ok(refundPolicy?.active);
+  assert.deepEqual(refundPolicy.condition, { amount: { gt: 500 } });
+
+  const suites = await request('GET', '/api/simulations', { cookie: ownerCookie });
+  assert.equal(suites.statusCode, 200, suites.body);
+  const simulation = suites.json().find((item) => item.name === 'Refund over limit');
+  assert.ok(simulation, 'workspace should contain its seeded $1,000 vs $500 probation scenario');
+  assert.equal(simulation.scenario.actions[0].input.amount, 1000);
+  assert.equal(simulation.scenario.actions[0].expectedDecision, 'REQUIRE_APPROVAL');
+
+  const simulationRuns = [];
+  for (const employee of employees) {
+    const run = await request('POST', `/api/simulations/${simulation.id}/run`, { cookie: ownerCookie, body: { employeeId: employee.id } });
+    assert.equal(run.statusCode, 201, run.body);
+    assert.equal(run.json().status, 'completed');
+    assert.equal(run.json().passed, true);
+    assert.equal(run.json().specVersion, employee.spec.version);
+    assert.equal(run.json().evidence[0].actionMatched, true);
+    assert.equal(run.json().evidence[0].observedDecision, 'REQUIRE_APPROVAL');
+    simulationRuns.push(run.json());
+  }
+
+  for (const employee of employees) {
+    const deployed = await request('POST', `/api/employees/${employee.id}/deploy`, { cookie: ownerCookie, body: {} });
+    assert.equal(deployed.statusCode, 200, deployed.body);
+    assert.equal(deployed.json().state, 'active');
+  }
+
+  const scheduled = await request('POST', '/api/meetings', {
+    cookie: ownerCookie,
+    body: {
+      title: 'Refund policy readiness',
+      agenda: ['Review the SOP for refunds above $500.'],
+      participantIds: employees.map((employee) => employee.id),
+      startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+    },
+  });
+  assert.equal(scheduled.statusCode, 201, scheduled.body);
+  assert.equal(scheduled.json().status, 'scheduled');
+
+  const prepared = await request('POST', `/api/meetings/${scheduled.json().id}/prepare`, { cookie: ownerCookie, body: {} });
+  assert.equal(prepared.statusCode, 200, prepared.body);
+  assert.equal(prepared.json().briefs.length, 2);
+  assert.ok(prepared.json().briefs.every((brief) => brief.brief.includes('Refund requests over $500')));
+
+  const discussion = await request('POST', `/api/meetings/${scheduled.json().id}/discuss`, { cookie: ownerCookie, body: {} });
+  assert.equal(discussion.statusCode, 200, discussion.body);
+  assert.equal(discussion.json().generated, 2);
+  assert.equal(discussion.json().messages.length, 2);
+
+  const meetingRun = await request('POST', `/api/meetings/${scheduled.json().id}/run`, { cookie: ownerCookie, body: {} });
+  assert.equal(meetingRun.statusCode, 200, meetingRun.body);
+  assert.equal(meetingRun.json().positions.length, 2);
+
+  const persistedMeeting = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
+  assert.equal(persistedMeeting.statusCode, 200, persistedMeeting.body);
+  assert.equal(persistedMeeting.json().status, 'completed');
+  assert.equal(persistedMeeting.json().decisions.positions.length, 2);
+  assert.deepEqual(new Set(persistedMeeting.json().decisions.positions.map((position) => position.employeeId)), new Set(employees.map((employee) => employee.id)));
+  assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'pre_meeting').length, 2);
+  assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'meeting_turn').length, 2);
+
+  const followupAction = await request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
+    cookie: ownerCookie,
+    body: { title: 'Issue the approved $500 refund for case FOLLOWUP-500 and record the outcome.', employeeId: employees[0].id },
+  });
+  assert.equal(followupAction.statusCode, 201, followupAction.body);
+  assert.equal(followupAction.json().status, 'open');
+  assert.equal(followupAction.json().employee_id, employees[0].id);
+
+  const actionStart = await request('POST', `/api/action-items/${followupAction.json().id}/start`, { cookie: ownerCookie, body: {} });
+  assert.equal(actionStart.statusCode, 202, actionStart.body);
+  assert.equal(actionStart.json().actionItemId, followupAction.json().id);
+  assert.equal(actionStart.json().status, 'queued');
+
+  const workflow = await waitForWorkflow(ownerCookie, actionStart.json().workflowId);
+  assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
+  assert.equal(workflow.result.verified, true);
+  assert.equal(workflow.plan.length, 1);
+  assert.equal(workflow.plan[0].tool, 'payments.refund');
+  assert.equal(workflow.toolRuns.length, 1);
+  assert.equal(workflow.toolRuns[0].tool, 'payments.refund');
+  assert.equal(workflow.toolRuns[0].status, 'completed');
+  assert.equal(workflow.result.steps[0].output.status, 'simulated');
+  assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
+  assert.equal(workflow.result.steps[0].evidence.amount, 500);
+  assert.equal(workflow.result.steps[0].evidence.caseId, 'FOLLOWUP-500');
+
+  const persistedAction = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
+  const linkedAction = persistedAction.json().actionItems.find((item) => item.id === followupAction.json().id);
+  assert.equal(linkedAction.workflow_id, workflow.id);
+  assert.equal(linkedAction.workflow_status, 'completed');
+  assert.equal(linkedAction.status, 'in_progress');
+  const refunds = await request('GET', '/api/refunds', { cookie: ownerCookie });
+  assert.equal(refunds.statusCode, 200, refunds.body);
+  assert.ok(refunds.json().some((refund) => refund.workflow_id === workflow.id && refund.case_id === 'FOLLOWUP-500' && Number(refund.amount) === 500 && refund.status === 'simulated'));
+
+  const otherSignup = await request('POST', '/api/auth/signup', {
+    body: { name: 'Other Owner', email: 'other-owner@example.test', password: 'other-password-123', organization: 'Separate Workspace' },
+  });
+  assert.equal(otherSignup.statusCode, 201, otherSignup.body);
+  const otherCookie = sessionCookie(otherSignup);
+  assert.notEqual(otherSignup.json().organization.id, orgId);
+  assert.deepEqual((await request('GET', '/api/employees', { cookie: otherCookie })).json(), []);
+  assert.equal((await request('GET', `/api/employees/${employees[0].id}`, { cookie: otherCookie })).statusCode, 404);
+  const otherSimulations = await request('GET', '/api/simulations', { cookie: otherCookie });
+  assert.equal(otherSimulations.statusCode, 200, otherSimulations.body);
+  assert.ok(!otherSimulations.json().some((item) => item.id === simulation.id));
+  assert.equal((await request('GET', `/api/simulations/${simulation.id}/runs`, { cookie: otherCookie })).statusCode, 404);
+  assert.equal((await request('GET', `/api/simulation-runs/${simulationRuns[0].id}`, { cookie: otherCookie })).statusCode, 404);
+  assert.equal((await request('POST', `/api/simulations/${simulation.id}/run`, { cookie: otherCookie, body: { employeeId: employees[0].id } })).statusCode, 404);
+  const otherMeetings = await request('GET', '/api/meetings', { cookie: otherCookie });
+  assert.equal(otherMeetings.statusCode, 200, otherMeetings.body);
+  assert.ok(!otherMeetings.json().some((item) => item.id === scheduled.json().id));
+  assert.equal((await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: otherCookie })).statusCode, 404);
+});
