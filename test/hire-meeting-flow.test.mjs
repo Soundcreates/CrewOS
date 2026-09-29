@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { provenanceForEditedFields } from '../frontend/spec-provenance.js';
+import { provenanceForEditedFields } from '../frontend/src/spec-provenance.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];

@@ -46,7 +46,7 @@ flowchart LR
 ### Application and UI
 
 - `server.mjs` is the Node.js 22+ ESM application. It uses Node's HTTP server directly; API routing, authentication, RBAC, workflow orchestration, policy checks, verification, and static asset delivery live in this service.
-- `frontend/main.jsx` implements the manager and employee dashboard in React. Vite is configured by the root `vite.config.mjs` and `package.json`; `public/index.html` is its HTML entry and the production bundle is written to `dist/`. The service serves that built dashboard and the separate static assets. `public/live.html` and `public/live.js` provide the desktop viewer.
+- `frontend/src/main.jsx` implements the manager and employee dashboard in React. `frontend/vite.config.mjs` uses the standard Vite workspace layout; `frontend/index.html` is the app entry and `frontend/dist/` is the production bundle. The service serves that built dashboard and static assets from `frontend/public/`, including the desktop viewer.
 - The office floor plan uses the browser's native Canvas 2D API. No canvas rendering dependency is required.
 - The browser calls same-origin `/api/*` routes. `/api/live` sends authenticated workspace change notifications over WebSocket; desktop video uses the Solari stream path through the live viewer.
 - The Node SDK in `lib/client.mjs` and `bin/crewos.mjs` use the same authenticated HTTP API. `/mcp` exposes the MCP JSON-RPC endpoint and Tasks extension.

@@ -11,7 +11,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the as-built stack and its difference
 - Solari and OpenAI API keys for live environments and LLM features
 - An Atlassian OAuth 2.0 (3LO) app for Jira issue actions
 
-The dashboard is React source in `frontend/main.jsx`. Its Vite config and npm scripts live at the repository root (`vite.config.mjs`, `package.json`); `npm run build:ui` bundles it into `dist/`, which the Node server serves. The report allows React or Next.js, so this project uses React with Vite and does not use Next.js. The desktop viewer and shared static assets remain under `public/`.
+The frontend is a React/Vite npm workspace in `frontend/`: `index.html`, `src/`, and `public/` follow Vite's standard layout. Run `npm run dev:frontend` for the Vite dev server on port 5173; it proxies API and WebSocket traffic to the backend on port 4173. `npm run build:ui` creates `frontend/dist/`, which the Node server serves. The report allows React or Next.js, so this project uses React with Vite. The backend workspace is being organized separately under `backend/`.
 
 ```sh
 npm install

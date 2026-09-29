@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { provenanceForEditedFields } from '../frontend/spec-provenance.js';
+import { provenanceForEditedFields } from '../frontend/src/spec-provenance.js';
 
 test('only manager-edited spec fields lose their source citations', () => {
   const source = { identity: { name: 'Refund Agent', managerId: 'user_1' }, mission: 'Resolve refunds.', responsibilities: ['Verify the customer case.'] };

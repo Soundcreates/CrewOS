@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { mountOfficeCanvas, officeMetrics } from '../public/office-canvas.js';
+import { mountOfficeCanvas, officeMetrics } from './office-canvas.js';
 import { provenanceForEditedFields } from './spec-provenance.js';
 
 const NAV = [

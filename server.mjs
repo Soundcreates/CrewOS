@@ -25,7 +25,7 @@ import { decryptSecret, encryptSecret, getSecret, removeSecret, storeSecret } fr
 import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-spec.js';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
-const PUBLIC = resolve(ROOT, 'public');
+const PUBLIC = resolve(ROOT, 'frontend', 'public');
 const mcpPostconditionVerifier = await loadMcpPostconditionVerifier(process.env.MCP_VERIFIER_MODULE, ROOT);
 const NEON_AUTH_PROXY = '/api/auth/neon';
 const NEON_AUTH_ENABLED = Boolean(neonAuthBaseUrl);
@@ -3064,22 +3064,22 @@ async function handleRequest(req, res) {
   }
   const vendorAsset = pathMatch(path, /^\/vendor\/novnc\/(.+)$/);
   if (vendorAsset && method === 'GET') return serveNovncAsset(res, vendorAsset[0]);
-  if (pathMatch(path, /^\/(?:office-canvas\.js|styles\.css|live\.js|favicon\.svg)$/) && method === 'GET') return serveAsset(res, path.slice(1));
+  if (pathMatch(path, /^\/(?:styles\.css|live\.js|favicon\.svg)$/) && method === 'GET') return serveAsset(res, path.slice(1));
   throw new HttpError(404, 'Route not found.', 'not_found');
 }
 
 function serveAsset(res, name) {
-  const files = { 'index.html': ['text/html; charset=utf-8', 'no-cache'], 'live.html': ['text/html; charset=utf-8', 'no-cache'], 'office-canvas.js': ['text/javascript; charset=utf-8', 'no-cache'], 'live.js': ['text/javascript; charset=utf-8', 'no-cache'], 'styles.css': ['text/css; charset=utf-8', 'no-cache'], 'favicon.svg': ['image/svg+xml', 'public, max-age=86400'] };
+  const files = { 'index.html': ['text/html; charset=utf-8', 'no-cache'], 'live.html': ['text/html; charset=utf-8', 'no-cache'], 'live.js': ['text/javascript; charset=utf-8', 'no-cache'], 'styles.css': ['text/css; charset=utf-8', 'no-cache'], 'favicon.svg': ['image/svg+xml', 'public, max-age=86400'] };
   if (!files[name]) throw new HttpError(404, 'Asset not found.');
   let contents;
-  try { contents = readFileSync(name === 'index.html' ? resolve(ROOT, 'dist/index.html') : join(PUBLIC, name)); } catch { throw new HttpError(404, name === 'index.html' ? 'Dashboard bundle is missing; run npm run build:ui.' : 'Frontend asset not found.'); }
+  try { contents = readFileSync(name === 'index.html' ? resolve(ROOT, 'frontend/dist/index.html') : join(PUBLIC, name)); } catch { throw new HttpError(404, name === 'index.html' ? 'Dashboard bundle is missing; run npm run build:ui.' : 'Frontend asset not found.'); }
   res.writeHead(200, { 'content-type': files[name][0], 'content-length': contents.length, 'cache-control': files[name][1] });
   res.end(contents);
 }
 
 function serveBuiltAsset(res, name) {
   const types = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2' };
-  const root = resolve(ROOT, 'dist/assets');
+  const root = resolve(ROOT, 'frontend/dist/assets');
   const filename = resolve(root, name);
   if (!filename.startsWith(`${root}/`) || !types[extname(filename)]) throw new HttpError(404, 'Asset not found.');
   let contents;

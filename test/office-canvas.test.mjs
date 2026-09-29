@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hitTestOffice, officeMetrics } from '../public/office-canvas.js';
+import { hitTestOffice, officeMetrics } from '../frontend/src/office-canvas.js';
 
 test('office hit testing prioritizes avatars, then desks, then room resize corners', () => {
   const office = {
