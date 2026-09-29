@@ -8,6 +8,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run, transaction } from './lib/db.mjs';
 import { APP_SESSION_COOKIE, neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie } from './lib/neon-auth.mjs';
+import { useSecureCookie } from './lib/cookies.mjs';
 import { llmJson } from './lib/ai.mjs';
 import { chunks, indexPersistedMemory, persistMeetingMemoryRecord, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
@@ -188,7 +189,7 @@ async function proxyNeonAuth(req, res, url) {
   res.end(body);
 }
 function jiraStateCookie(state, maxAge, req) {
-  const secure = process.env.COOKIE_SECURE === 'true' || Boolean(req?.socket?.encrypted);
+  const secure = useSecureCookie(req);
   return `crewos_jira_oauth=${encodeURIComponent(state)}; HttpOnly; SameSite=Lax; Path=/oauth/jira/callback; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 async function currentContext(req, neonSession = undefined, res = undefined) {
@@ -218,7 +219,7 @@ function requireRole(context, role) {
   return context;
 }
 function cookieHeader(token, maxAge = SESSION_DAYS * 86400, req) {
-  const secure = process.env.COOKIE_SECURE === 'true' || Boolean(req?.socket?.encrypted);
+  const secure = useSecureCookie(req);
   return `${APP_SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
 function sameOrigin(req, origin) {
