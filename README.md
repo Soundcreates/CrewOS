@@ -19,7 +19,7 @@ export APP_MASTER_KEY="$(openssl rand -base64 32)"
 npm start
 ```
 
-Open `http://127.0.0.1:4173`. Local development uses `./data/crewos.sqlite` by default; set `DATABASE_FILE` to choose another SQLite file, or `DATABASE_URL` to select PostgreSQL. Production requires `DATABASE_URL`. PostgreSQL connections use a pool of 10 by default; set `DATABASE_POOL_MAX` to change it. PostgreSQL support is implemented but still needs live database acceptance checks. Integration keys saved in the app require `APP_MASTER_KEY` (at least 24 characters) to encrypt them. Alternatively, set `SOLARI_API_KEY` and `OPENAI_API_KEY` in the server environment. Solari SDK packages are installed by `npm install`.
+Open `http://127.0.0.1:4173`. Local development uses `./data/crewos.sqlite` and local password auth by default; set `DATABASE_FILE` to choose another SQLite file. For production, create a Neon project, enable Managed Better Auth on the database branch, then set `DATABASE_URL` to that branch's pooled PostgreSQL connection string and `NEON_AUTH_BASE_URL` to its full Auth endpoint (ending in `/auth`). Production startup requires both values. `DATABASE_POOL_MAX` sets the PostgreSQL pool size (default 10). Set `APP_ORIGIN` to the deployed app origin and `COOKIE_SECURE=true` behind HTTPS. Add each app origin to Neon Auth's trusted domains and configure its email verification and delivery settings. The app proxies auth requests through its own origin, validates Neon Auth sessions server-side, then maps the verified identity to the app's workspace memberships and roles. See [.env.example](.env.example) for the variable names. Live Neon database and auth acceptance still needs a configured branch. Integration keys saved in the app require `APP_MASTER_KEY` (at least 24 characters) to encrypt them. Alternatively, set `SOLARI_API_KEY` and `OPENAI_API_KEY` in the server environment. Solari SDK packages are installed by `npm install`.
 
 See [MVP_DEMO_GUIDE.md](MVP_DEMO_GUIDE.md) for the local hire-through-meeting flow and optional recorded Solari desktop/browser exercises.
 
@@ -29,7 +29,7 @@ Install the Python parsers to extract uploaded PDF and DOCX files:
 python3 -m pip install pypdf python-docx
 ```
 
-The server binds to `127.0.0.1:4173` by default. Set `HOST`, `PORT`, and `APP_ORIGIN` when placing it behind a local reverse proxy. Set `DATABASE_FILE` if the default local database path is unsuitable.
+The server binds to `127.0.0.1:4173` by default. Set `HOST`, `PORT`, and `APP_ORIGIN` when placing it behind a reverse proxy. Set `DATABASE_FILE` if the default local database path is unsuitable. `NEON_AUTH_BASE_URL` is branch-specific, so point each preview or staging deployment at the Auth endpoint paired with its `DATABASE_URL`.
 
 ## Scope
 

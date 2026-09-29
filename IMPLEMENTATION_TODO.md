@@ -2,6 +2,12 @@
 
 Source: `deep-research-report (3).md`. Keep the full nine-phase scope active until every phase has implementation evidence.
 
+## Current item: Neon database and authentication
+
+- [x] Confirm Neon uses standard PostgreSQL URLs, branch-specific Managed Better Auth endpoints, and server-managed httpOnly session cookies.
+- [x] Wire production PostgreSQL and app sessions to Neon while preserving local SQLite development and workspace RBAC.
+- [ ] Validate sign-up, sign-in, session restore, invitations, sign-out, and protected API access against a live Neon branch.
+
 ## Commit cadence
 
 - [x] Inspect repository history; this worktree had no commits and all project files were untracked.
@@ -94,4 +100,4 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [ ] Run the report-required local and live acceptance checks when the required services and credentials are available.
 - [ ] Audit every deliverable against the report; capture live runtime and build evidence.
 
-The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 31 Node tests, including the TypeScript and Vite builds; the DOCX extraction test passed separately. The app has not been started or browser-tested. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.
+The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. Before the Neon Auth wiring, the latest full local run passed 31 Node tests and the separate DOCX extraction test. The current Neon changes pass `node --check` and `npm run build`; the app has not been started or browser-tested, and live Neon auth/database acceptance remains open. Live Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance also remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.

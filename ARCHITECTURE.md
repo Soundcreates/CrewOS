@@ -62,7 +62,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 
 ### Persistence and integrations
 
-- `lib/db.mjs` uses Node's built-in SQLite for local development and the installed `pg` pool when `DATABASE_URL` is set. Production startup requires `DATABASE_URL`. SQL translation and transaction handling are in the same module.
+- `lib/db.mjs` uses Node's built-in SQLite and local password sessions in development. Production uses `pg.Pool` with Neon’s pooled PostgreSQL URL and requires `NEON_AUTH_BASE_URL` for the matching Managed Better Auth branch. The same-origin `/api/auth/neon/*` proxy preserves Neon’s httpOnly cookies; the API validates the Neon session before mapping the verified identity to the app's `users.auth_user_id`, workspace memberships, and role-scoped app session. Neon Auth owns passwords and identity; CrewOS retains workspace roles and invitations.
 - Employee specs, versions, workflow/task state, events, integrations, meetings, simulations, and relational memory are stored in SQLite or PostgreSQL.
 - Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenAI embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
 - Solari handles isolated browser, desktop, and sandbox execution. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
@@ -72,7 +72,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 | Report proposal | Current implementation |
 | --- | --- |
 | TypeScript / Node.js | Node.js ESM; EmployeeSpec, policy, and memory modules are TypeScript compiled to ESM before npm start/dev/test; most other backend modules remain JavaScript |
-| PostgreSQL as the structured database | PostgreSQL required in production; SQLite local only; live acceptance remains open |
+| PostgreSQL as the structured database | Neon PostgreSQL and Managed Better Auth required in production; SQLite with local password auth for development; live acceptance remains open |
 | Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `server.mjs` |
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |
 | 2D canvas renderer | Native Canvas 2D office renderer |

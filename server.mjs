@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { all, get, id, lockEmployee, lockOrganization, now, run, transaction } from './lib/db.mjs';
+import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run, transaction } from './lib/db.mjs';
+import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie } from './lib/neon-auth.mjs';
 import { llmJson } from './lib/ai.mjs';
 import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
@@ -22,6 +23,8 @@ import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-s
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = resolve(ROOT, 'public');
 const COOKIE = 'crewos_session';
+const NEON_AUTH_PROXY = '/api/auth/neon';
+const NEON_AUTH_ENABLED = Boolean(neonAuthBaseUrl);
 const MCP_PROTOCOL_VERSION = '2026-07-28';
 const SESSION_DAYS = 7;
 const MAX_JSON_BYTES = 12 * 1024 * 1024;
@@ -63,11 +66,134 @@ function parseCookie(header = '') {
 function parseNamedCookie(header = '', name) {
   return header.split(';').map((pair) => pair.trim()).find((pair) => pair.startsWith(`${name}=`))?.slice(name.length + 1) || null;
 }
+function appendSetCookies(res, cookies) {
+  if (!cookies.length) return;
+  const current = res.getHeader('set-cookie');
+  res.setHeader('set-cookie', [...(Array.isArray(current) ? current : current ? [current] : []), ...cookies]);
+}
+async function readRawBody(req, maxBytes = MAX_JSON_BYTES) {
+  if (Number(req.headers['content-length'] || 0) > maxBytes) throw new HttpError(413, 'Request body is too large.');
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    bytes += chunk.length;
+    if (bytes > maxBytes) throw new HttpError(413, 'Request body is too large.');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+async function getNeonAuthSession(req, res) {
+  if (!NEON_AUTH_ENABLED || !req.headers.cookie) return null;
+  let response;
+  try {
+    response = await fetch(neonAuthEndpoint(neonAuthBaseUrl, 'get-session'), {
+      headers: { accept: 'application/json', cookie: req.headers.cookie, ...(req.headers.origin ? { origin: req.headers.origin } : {}) },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new HttpError(503, 'Neon Auth is temporarily unavailable.', 'auth_unavailable');
+  }
+  if (res) appendSetCookies(res, (response.headers.getSetCookie?.() || []).map(rewriteNeonAuthCookie));
+  if ([401, 403, 404].includes(response.status)) return null;
+  if (!response.ok) throw new HttpError(503, 'Neon Auth is temporarily unavailable.', 'auth_unavailable');
+  const payload = await response.json().catch(() => null);
+  return parseNeonAuthSession(payload);
+}
+function requireNeonIdentity(session) {
+  if (!session?.user) throw new HttpError(401, 'Sign in with Neon Auth to continue.', 'unauthorized');
+  if (!session.user.emailVerified) throw new HttpError(403, 'Verify your email with Neon Auth before continuing.', 'email_verification_required');
+  return session.user;
+}
+async function ensureNeonUser(identity) {
+  const authUserId = cleanString(identity.id, 'Neon Auth user ID', 255);
+  const email = normalizeEmail(identity.email);
+  let user = await get('SELECT id,name,email FROM users WHERE auth_user_id=?', authUserId);
+  if (user) {
+    if (user.email !== email) {
+      const duplicate = await get('SELECT id FROM users WHERE email=? AND id<>?', email, user.id);
+      if (duplicate) throw new HttpError(409, 'This verified Neon Auth email is already linked to another workspace account.', 'identity_conflict');
+      await run('UPDATE users SET email=?,name=? WHERE id=?', email, cleanString(identity.name || user.name || email.split('@')[0], 'Your name', 100), user.id);
+    }
+    return { ...user, email, name: identity.name || user.name };
+  }
+  user = await get('SELECT id,name,email,auth_user_id FROM users WHERE email=?', email);
+  if (user) {
+    if (user.auth_user_id && user.auth_user_id !== authUserId) throw new HttpError(409, 'This email is linked to a different Neon Auth account.', 'identity_conflict');
+    if (!user.auth_user_id) await run('UPDATE users SET auth_user_id=? WHERE id=? AND auth_user_id IS NULL', authUserId, user.id);
+    user = await get('SELECT id,name,email,auth_user_id FROM users WHERE id=?', user.id);
+    if (user.auth_user_id !== authUserId) throw new HttpError(409, 'This email could not be linked to the Neon Auth account.', 'identity_conflict');
+    return { id: user.id, name: identity.name || user.name, email };
+  }
+  const userId = id('user');
+  const name = cleanString(identity.name || email.split('@')[0], 'Your name', 100);
+  await run('INSERT INTO users(id,name,email,password_salt,password_hash,auth_user_id,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING', userId, name, email, '', '', authUserId, now());
+  user = await get('SELECT id,name,email FROM users WHERE auth_user_id=?', authUserId);
+  if (!user) throw new HttpError(409, 'This Neon Auth account conflicts with an existing workspace account.', 'identity_conflict');
+  return user;
+}
+async function createNeonWorkspace(user, intent) {
+  const orgName = validateOrgName(intent.organization);
+  const orgId = id('org'), timestamp = now();
+  await transaction(async () => {
+    await run('INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)', orgId, orgName, timestamp);
+    await run('INSERT INTO memberships(org_id,user_id,role,created_at) VALUES(?,?,?,?)', orgId, user.id, 'owner', timestamp);
+    await run('DELETE FROM signup_intents WHERE email=?', user.email);
+    await seedOrganization(orgId);
+  });
+  await event(orgId, 'organization.created', { name: orgName }, { user: { id: user.id } });
+  return { id: orgId, name: orgName, role: 'owner' };
+}
+async function proxyNeonAuth(req, res, url) {
+  if (!NEON_AUTH_ENABLED) throw new HttpError(404, 'Neon Auth is not configured.');
+  const method = req.method || 'GET';
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new HttpError(405, 'Neon Auth method is not supported.');
+  const rawRoute = url.pathname.slice(NEON_AUTH_PROXY.length).replace(/^\/+/, '');
+  let route;
+  try { route = decodeURIComponent(rawRoute); } catch { throw new HttpError(400, 'Neon Auth route is invalid.'); }
+  const target = neonAuthEndpoint(neonAuthBaseUrl, route, url.search);
+  const headers = new Headers();
+  for (const name of ['accept', 'content-type', 'cookie', 'origin', 'referer', 'user-agent']) {
+    const value = req.headers[name];
+    if (value) headers.set(name, value);
+  }
+  let upstream;
+  try {
+    upstream = await fetch(target, {
+      method,
+      headers,
+      ...(method === 'GET' ? {} : { body: await readRawBody(req) }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new HttpError(503, 'Neon Auth is temporarily unavailable.', 'auth_unavailable');
+  }
+  const responseHeaders = { 'cache-control': 'no-store' };
+  for (const name of ['content-type', 'location', 'retry-after', 'www-authenticate']) {
+    const value = upstream.headers.get(name);
+    if (value) responseHeaders[name] = value;
+  }
+  appendSetCookies(res, (upstream.headers.getSetCookie?.() || []).map(rewriteNeonAuthCookie));
+  const body = Buffer.from(await upstream.arrayBuffer());
+  res.writeHead(upstream.status, responseHeaders);
+  res.end(body);
+}
 function jiraStateCookie(state, maxAge, req) {
   const secure = process.env.COOKIE_SECURE === 'true' || Boolean(req?.socket?.encrypted);
   return `crewos_jira_oauth=${encodeURIComponent(state)}; HttpOnly; SameSite=Lax; Path=/oauth/jira/callback; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
 }
-async function currentContext(req) {
+async function currentContext(req, neonSession = undefined, res = undefined) {
+  if (NEON_AUTH_ENABLED) {
+    const identity = (neonSession === undefined ? await getNeonAuthSession(req, res) : neonSession)?.user;
+    if (!identity?.emailVerified) return null;
+    const token = parseCookie(req.headers.cookie);
+    if (!token) return null;
+    const session = await get('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?', sha(token), now());
+    if (!session) return null;
+    const user = await get('SELECT id,name,email FROM users WHERE id=? AND auth_user_id=?', session.user_id, identity.id);
+    const org = await get('SELECT o.id,o.name,m.role FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE o.id=? AND m.user_id=?', session.org_id, session.user_id);
+    return user && org ? { user, org, tokenHash: sha(token) } : null;
+  }
   const token = parseCookie(req.headers.cookie);
   if (!token) return null;
   const session = (await get('SELECT * FROM sessions WHERE token_hash=? AND expires_at>?', sha(token), now()));
@@ -95,7 +221,7 @@ function sameOrigin(req, origin) {
 async function setSession(res, userId, orgId, req) {
   const token = randomBytes(32).toString('base64url');
   (await run('INSERT INTO sessions(token_hash,user_id,org_id,expires_at,created_at) VALUES(?,?,?,?,?)', sha(token), userId, orgId, new Date(Date.now() + SESSION_DAYS * 86400000).toISOString(), now()));
-  res.setHeader('Set-Cookie', cookieHeader(token, SESSION_DAYS * 86400, req));
+  appendSetCookies(res, [cookieHeader(token, SESSION_DAYS * 86400, req)]);
 }
 function sendJson(res, status, value, extraHeaders = {}) {
   const body = JSON.stringify(value);
@@ -1214,10 +1340,27 @@ async function inOrgEmployee(orgId, employeeId) { return (await get('SELECT id,o
 
 async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  if (url.pathname === NEON_AUTH_PROXY || url.pathname.startsWith(`${NEON_AUTH_PROXY}/`)) return proxyNeonAuth(req, res, url);
   const path = decodeURIComponent(url.pathname);
   const method = req.method || 'GET';
-  const context = (await currentContext(req));
+  if (path === '/api/config' && method === 'GET') return sendJson(res, 200, { authProvider: NEON_AUTH_ENABLED ? 'neon' : 'local' });
+  if (path === '/api/health' && method === 'GET') return sendJson(res, 200, { ok: true, name: 'CrewOS', time: now() });
+  const needsContext = path.startsWith('/api/') || path === '/mcp';
+  const neonSession = NEON_AUTH_ENABLED && needsContext && path !== '/api/auth/logout' ? await getNeonAuthSession(req, res) : null;
+  const context = needsContext ? await currentContext(req, neonSession, res) : null;
   const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readBody(req) : {};
+
+  if (path === '/api/auth/signup-intent' && method === 'POST') {
+    if (!NEON_AUTH_ENABLED) throw new HttpError(404, 'Neon Auth is not configured.');
+    if (context) throw new HttpError(409, 'You are already signed in.');
+    const email = normalizeEmail(body.email);
+    const name = cleanString(body.name, 'Your name', 100);
+    const organization = validateOrgName(body.organization);
+    const timestamp = now();
+    await run('DELETE FROM signup_intents WHERE expires_at<=?', timestamp);
+    await run('INSERT INTO signup_intents(email,name,organization,expires_at,created_at) VALUES(?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET name=excluded.name,organization=excluded.organization,expires_at=excluded.expires_at,created_at=excluded.created_at', email, name, organization, new Date(Date.now() + 7 * 86400000).toISOString(), timestamp);
+    return sendJson(res, 200, { ok: true });
+  }
 
   if (path === '/oauth/jira/callback' && method === 'GET') {
     const state = url.searchParams.get('state') || '';
@@ -1243,10 +1386,20 @@ async function handleRequest(req, res) {
     return res.end();
   }
 
-  if (path === '/api/health' && method === 'GET') return sendJson(res, 200, { ok: true, name: 'CrewOS', time: now() });
-
   if (path === '/api/auth/signup' && method === 'POST') {
     if (context) throw new HttpError(409, 'You are already signed in.');
+    if (NEON_AUTH_ENABLED) {
+      const identity = requireNeonIdentity(neonSession);
+      const email = normalizeEmail(body.email ?? identity.email);
+      if (email !== normalizeEmail(identity.email)) throw new HttpError(403, 'The signed-in Neon Auth email must match the workspace owner email.', 'identity_email_mismatch');
+      const intent = await get('SELECT name,organization FROM signup_intents WHERE email=? AND expires_at>?', email, now());
+      if (!intent) throw new HttpError(400, 'Workspace setup expired. Create the workspace again to continue.', 'signup_intent_expired');
+      const user = await ensureNeonUser({ ...identity, name: intent.name });
+      if (await get('SELECT 1 AS present FROM memberships WHERE user_id=?', user.id)) throw new HttpError(409, 'This Neon Auth account already belongs to a workspace. Sign in instead.', 'workspace_exists');
+      const organization = await createNeonWorkspace(user, intent);
+      await setSession(res, user.id, organization.id, req);
+      return sendJson(res, 201, { user, organization });
+    }
     const name = cleanString(body.name, 'Your name', 100);
     const email = normalizeEmail(body.email);
     const orgName = validateOrgName(body.organization);
@@ -1270,6 +1423,25 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
+    if (NEON_AUTH_ENABLED) {
+      const identity = requireNeonIdentity(neonSession);
+      const email = normalizeEmail(body.email ?? identity.email);
+      if (email !== normalizeEmail(identity.email)) throw new HttpError(403, 'The signed-in Neon Auth email does not match this account.', 'identity_email_mismatch');
+      const account = await ensureNeonUser(identity);
+      let memberships = await all('SELECT m.org_id,m.role,o.name FROM memberships m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=? ORDER BY m.created_at', account.id);
+      if (!memberships.length) {
+        const intent = await get('SELECT name,organization FROM signup_intents WHERE email=? AND expires_at>?', email, now());
+        if (intent) {
+          const user = account.name ? account : { ...account, name: intent.name };
+          const organization = await createNeonWorkspace(user, intent);
+          memberships = [{ org_id: organization.id, role: organization.role, name: organization.name }];
+        }
+      }
+      if (!memberships.length) throw new HttpError(403, 'This account has no workspace yet. Create one or accept a workspace invitation.', 'no_workspace');
+      await run('DELETE FROM signup_intents WHERE email=?', email);
+      await setSession(res, account.id, memberships[0].org_id, req);
+      return sendJson(res, 200, { user: account, organization: { id: memberships[0].org_id, name: memberships[0].name, role: memberships[0].role } });
+    }
     const ip = req.socket.remoteAddress || 'local';
     const failures = loginFailures.get(ip) || { count: 0, since: Date.now() };
     if (Date.now() - failures.since > 15 * 60 * 1000) failures.count = 0, failures.since = Date.now();
@@ -1289,7 +1461,8 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/auth/logout' && method === 'POST') {
-    if (context) (await run('DELETE FROM sessions WHERE token_hash=?', context.tokenHash));
+    const token = parseCookie(req.headers.cookie);
+    if (token) await run('DELETE FROM sessions WHERE token_hash=?', sha(token));
     res.setHeader('Set-Cookie', cookieHeader('', 0, req));
     return sendJson(res, 200, { ok: true });
   }
@@ -1303,16 +1476,24 @@ async function handleRequest(req, res) {
       if (!invitation) throw new HttpError(404, 'Invitation is invalid or expired.');
       if (!['admin', 'manager', 'member'].includes(invitation.role)) throw new HttpError(409, 'This invitation has an invalid workspace role. Ask an admin to create a new invitation.');
       const normalized = normalizeEmail(invitation.email);
-      let user = await get('SELECT id,name,email FROM users WHERE email=?', normalized);
-      if (user) {
-        if (!context || context.user.id !== user.id) throw new HttpError(401, 'Sign in with the invited email, then accept the invitation.');
+      let user;
+      if (NEON_AUTH_ENABLED) {
+        const identity = requireNeonIdentity(neonSession);
+        if (normalizeEmail(identity.email) !== normalized) throw new HttpError(403, 'Sign in with the email address that received this invitation.', 'invitation_email_mismatch');
+        user = await ensureNeonUser(identity);
+        if (context && context.user.id !== user.id) throw new HttpError(401, 'Sign in with the invited email, then accept the invitation.');
       } else {
-        if (context) throw new HttpError(401, 'Sign out and create an account with the invited email to accept this invitation.');
-        const name = cleanString(body.name, 'Your name', 100);
-        const password = hashPassword(body.password);
-        const userId = id('user');
-        await run('INSERT INTO users(id,name,email,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?)', userId, name, normalized, password.salt, password.hash, timestamp);
-        user = { id: userId, name, email: normalized };
+        user = await get('SELECT id,name,email FROM users WHERE email=?', normalized);
+        if (user) {
+          if (!context || context.user.id !== user.id) throw new HttpError(401, 'Sign in with the invited email, then accept the invitation.');
+        } else {
+          if (context) throw new HttpError(401, 'Sign out and create an account with the invited email to accept this invitation.');
+          const name = cleanString(body.name, 'Your name', 100);
+          const password = hashPassword(body.password);
+          const userId = id('user');
+          await run('INSERT INTO users(id,name,email,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?)', userId, name, normalized, password.salt, password.hash, timestamp);
+          user = { id: userId, name, email: normalized };
+        }
       }
       await run('INSERT OR IGNORE INTO memberships(org_id,user_id,role,created_at) VALUES(?,?,?,?)', invitation.org_id, user.id, invitation.role, timestamp);
       if (context) {
@@ -1325,7 +1506,7 @@ async function handleRequest(req, res) {
       await event(invitation.org_id, 'member.joined', { email: normalized, role: invitation.role }, { user: { id: user.id } });
       return { userId: user.id, organizationId: invitation.org_id };
     });
-    if (sessionToken) res.setHeader('Set-Cookie', cookieHeader(sessionToken, SESSION_DAYS * 86400, req));
+    if (sessionToken) appendSetCookies(res, [cookieHeader(sessionToken, SESSION_DAYS * 86400, req)]);
     return sendJson(res, 200, { ok: true, organizationId: accepted.organizationId });
   }
 
@@ -2901,8 +3082,8 @@ const server = createServer(async (req, res) => {
       if (req.headers.origin && !sameOrigin(req, req.headers.origin)) throw new HttpError(403, 'Cross-origin requests are not allowed.', 'origin_denied');
       if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Cross-origin requests are not allowed.', 'origin_denied');
     }
-    const context = (await currentContext(req));
     if (url.pathname === '/mcp') {
+      const context = await currentContext(req);
       const body = await readBody(req);
       const org = mustAuth(context).org;
       try { return await handleMcp(body, context, org, res, req.headers); }

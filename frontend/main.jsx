@@ -31,6 +31,19 @@ async function api(path, options = {}) {
   return data;
 }
 
+async function neonAuth(path, { method = 'POST', body } = {}) {
+  const response = await fetch('/api/auth/neon/' + path, {
+    method,
+    credentials: 'same-origin',
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = response.status === 204 ? null : await response.json().catch(() => null);
+  const error = data?.error;
+  if (!response.ok || error) throw new Error(data?.message || error?.message || (typeof error === 'string' ? error : '') || 'Neon Auth request failed.');
+  return data?.data ?? data;
+}
+
 function formObject(form) { return Object.fromEntries(new FormData(form)); }
 function lines(value) { return String(value || '').split('\n').map((line) => line.trim()).filter(Boolean); }
 function jsonField(value, label, fallback) {
@@ -58,16 +71,41 @@ function Field({ label, name, value, onChange, type = 'text', options, rows, hin
 }
 function Brand() { return <a className="brand" href="#"><span className="brand-mark">C<span>•</span></span><span><span className="brand-name">CrewOS</span><span className="brand-caption">AI employee workspace</span></span></a>; }
 
-function AuthView({ invite, signedIn, onComplete, notify }) {
+function AuthView({ invite, signedIn, authProvider, onComplete, notify }) {
   const [mode, setMode] = useState(invite ? 'join' : 'login');
   const [working, setWorking] = useState(false);
   async function submit(event) {
     event.preventDefault(); setWorking(true);
     const form = event.currentTarget, values = formObject(form);
     try {
-      if (mode === 'signup') await api('/api/auth/signup', { method: 'POST', body: JSON.stringify(values) });
+      if (authProvider === 'neon') {
+        if (mode === 'signup') {
+          const pending = { name: values.name, email: String(values.email).trim().toLowerCase(), organization: values.organization };
+          await api('/api/auth/signup-intent', { method: 'POST', body: JSON.stringify(pending) });
+          await neonAuth('sign-up/email', { body: { ...pending, password: values.password } });
+          const current = await neonAuth('get-session', { method: 'GET' });
+          if (!current?.user?.emailVerified) {
+            setWorking(false); notify('Check your email to verify your Neon Auth account, then sign in to finish workspace setup.'); return;
+          }
+          await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({ email: pending.email }) });
+        } else if (mode === 'join') {
+          await neonAuth('sign-up/email', { body: { name: values.name, email: values.email, password: values.password } });
+          const current = await neonAuth('get-session', { method: 'GET' });
+          if (!current?.user?.emailVerified) {
+            setWorking(false); notify('Check your email to verify your Neon Auth account, then return to this invitation and sign in.'); return;
+          }
+          await api('/api/invitations/accept', { method: 'POST', body: JSON.stringify({ token: invite }) });
+        } else {
+          await neonAuth('sign-in/email', { body: { email: values.email, password: values.password } });
+          if (invite) await api('/api/invitations/accept', { method: 'POST', body: JSON.stringify({ token: invite }) });
+          else await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: values.email }) });
+        }
+      } else if (mode === 'signup') await api('/api/auth/signup', { method: 'POST', body: JSON.stringify(values) });
       else if (mode === 'join') await api('/api/invitations/accept', { method: 'POST', body: JSON.stringify({ ...values, token: invite }) });
-      else await api('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
+      else {
+        await api('/api/auth/login', { method: 'POST', body: JSON.stringify(values) });
+        if (invite) await api('/api/invitations/accept', { method: 'POST', body: JSON.stringify({ token: invite }) });
+      }
       if (invite) history.replaceState({}, '', '/');
       await onComplete(); notify(mode === 'signup' ? 'Workspace created. Add your first employee.' : mode === 'join' ? 'Invitation accepted.' : 'You’re signed in.');
     } catch (error) { notify(error.message, true); setWorking(false); }
@@ -79,7 +117,8 @@ function AuthView({ invite, signedIn, onComplete, notify }) {
   }
   const title = invite ? 'Accept your invitation' : mode === 'signup' ? 'Create your workspace' : 'Welcome back';
   const copy = invite ? 'Join your team workspace. Use a password of at least 12 characters.' : mode === 'signup' ? 'Start with one role, one scenario, and a clear approval boundary.' : 'Sign in to see what your AI team has been doing.';
-  return <main className="auth-shell"><section className="auth-story"><Brand/><div className="story-content"><div className="eyebrow">A team with a memory</div><h1>Good work keeps its context.</h1><p>Give every AI employee a role, a desk, and a way to prove the work is right before it goes live.</p><div className="story-runway"><span className="runway-pill"><b>1</b> Define the role</span><span className="runway-arrow">→</span><span className="runway-pill"><b>2</b> Run probation</span><span className="runway-arrow">→</span><span className="runway-pill"><b>3</b> Work together</span></div></div><div className="story-foot">POLICY FIRST · EVIDENCE ALWAYS</div></section><section className="auth-panel"><div className="auth-box"><div className="eyebrow">{invite ? 'TEAM INVITATION' : mode === 'signup' ? 'SETUP' : 'SIGN IN'}</div><h2>{title}</h2><p>{copy}</p>{!invite && <div className="auth-tabs"><button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Create workspace</button></div>}{invite && signedIn ? <Button kind="btn-primary" onClick={acceptExisting} disabled={working}>Accept with {signedIn.email}</Button> : <form onSubmit={submit} className="form-grid">{mode === 'signup' && <Field label="Your name" name="name" autoComplete="name"/>}{mode === 'signup' && <Field label="Organization" name="organization" autoComplete="organization"/>}{mode === 'join' && <Field label="Your name" name="name" autoComplete="name"/>}<Field label="Work email" name="email" type="email" autoComplete="email"/><Field label="Password" name="password" type="password" minLength={mode === 'login' ? 1 : 12} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} hint={mode === 'login' ? '' : 'Use 12 characters or more.'}/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>{invite ? 'Create account and join' : mode === 'signup' ? 'Create workspace' : 'Sign in'} →</Button></div></form>}</div></section></main>;
+  const label = invite ? mode === 'login' ? 'Sign in and join' : 'Create account and join' : mode === 'signup' ? 'Create workspace' : 'Sign in';
+  return <main className="auth-shell"><section className="auth-story"><Brand/><div className="story-content"><div className="eyebrow">A team with a memory</div><h1>Good work keeps its context.</h1><p>Give every AI employee a role, a desk, and a way to prove the work is right before it goes live.</p><div className="story-runway"><span className="runway-pill"><b>1</b> Define the role</span><span className="runway-arrow">→</span><span className="runway-pill"><b>2</b> Run probation</span><span className="runway-arrow">→</span><span className="runway-pill"><b>3</b> Work together</span></div></div><div className="story-foot">POLICY FIRST · EVIDENCE ALWAYS</div></section><section className="auth-panel"><div className="auth-box"><div className="eyebrow">{invite ? 'TEAM INVITATION' : mode === 'signup' ? 'SETUP' : 'SIGN IN'}</div><h2>{title}</h2><p>{copy}</p>{!invite && <div className="auth-tabs"><button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Create workspace</button></div>}{invite && !signedIn && <button type="button" className="auth-switch" onClick={() => setMode(mode === 'join' ? 'login' : 'join')}>{mode === 'join' ? 'Already have an account? Sign in' : 'Create an account to join'}</button>}{invite && signedIn ? <Button kind="btn-primary" onClick={acceptExisting} disabled={working}>Accept with {signedIn.email}</Button> : <form onSubmit={submit} className="form-grid">{(mode === 'signup' || mode === 'join') && <Field label="Your name" name="name" autoComplete="name"/>}{mode === 'signup' && <Field label="Organization" name="organization" autoComplete="organization"/>}<Field label="Work email" name="email" type="email" autoComplete="email"/><Field label="Password" name="password" type="password" minLength={mode === 'login' ? 1 : 12} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} hint={mode === 'login' ? '' : 'Use 12 characters or more.'}/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>{label} →</Button></div></form>}</div></section></main>;
 }
 
 async function loadRouteData(route, session) {
@@ -296,7 +335,7 @@ function AppShell({ session, route, go, actions, children, clock, refresh, onOrg
 }
 
 function App() {
-  const [session, setSession] = useState(null), [sessionLoading, setSessionLoading] = useState(true), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState('');
+  const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState('');
   const officeLayout = useRef(null);
   const [revision, setRevision] = useState(0), socket = useRef(null), timer = useRef(null), reconnectTimer = useRef(null), toastTimeout = useRef(null), invite = useMemo(() => new URLSearchParams(location.search).get('invite'), []);
   const notify = useCallback((message, isError = false) => { setToast({ message, error: isError }); clearTimeout(toastTimeout.current); toastTimeout.current = setTimeout(() => setToast(null), 3200); }, []);
@@ -305,7 +344,7 @@ function App() {
   const updateSession = useCallback(async () => { const current = await api('/api/auth/me'); setSession(current); return current; }, []);
 
   useEffect(() => { const handler = () => setRoute(routeNow()); window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []);
-  useEffect(() => { let active = true; updateSession().catch((err) => { if (active) setError(err.message); }).finally(() => { if (active) setSessionLoading(false); }); return () => { active = false; }; }, [updateSession]);
+  useEffect(() => { let active = true; Promise.allSettled([api('/api/config'), updateSession()]).then(([config, current]) => { if (!active) return; if (config.status === 'fulfilled') setAuthProvider(config.value.authProvider || 'local'); else setError(config.reason.message); if (current.status === 'rejected') setError(current.reason.message); }).finally(() => { if (active) setSessionLoading(false); }); return () => { active = false; }; }, [updateSession]);
   useEffect(() => { if (!session?.user) return; let active = true; setLoading(true); setError(''); loadRouteData(route, session).then((value) => { if (active) { setData(value); setLoading(false); } }).catch((err) => { if (active) { setError(err.message); setData(null); setLoading(false); } }); return () => { active = false; }; }, [route, session?.organization?.id, session?.organization?.role, revision]);
   useEffect(() => { if (!session?.user) { socket.current?.close(); socket.current = null; return; } let active = true; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; const connect = () => { if (!active) return; setLiveState('Connecting…'); const ws = new WebSocket(protocol + '//' + location.host + '/api/live'); socket.current = ws; ws.addEventListener('open', () => { if (active) setLiveState('Live · changes sync'); }); ws.addEventListener('message', () => { clearTimeout(timer.current); timer.current = setTimeout(refresh, 500); }); ws.addEventListener('close', () => { if (active) { setLiveState('Reconnecting…'); reconnectTimer.current = setTimeout(connect, 1800); } }); }; connect(); return () => { active = false; clearTimeout(timer.current); clearTimeout(reconnectTimer.current); socket.current?.close(); socket.current = null; }; }, [session?.user?.id, refresh]);
   useEffect(() => { const tick = () => setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); tick(); const id = setInterval(tick, 30000); return () => clearInterval(id); }, []);
@@ -407,7 +446,7 @@ function App() {
   }
 
   async function changeOrganization(organizationId) { try { await api('/api/org/switch', { method: 'POST', body: JSON.stringify({ organizationId }) }); await updateSession(); notify('Workspace switched.'); } catch (error) { notify(error.message, true); } }
-  async function logout() { await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); socket.current?.close(); setSession(null); setData(null); }
+  async function logout() { if (authProvider === 'neon') await neonAuth('sign-out').catch(() => {}); await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); socket.current?.close(); setSession(null); setData(null); }
 
   let page = null;
   if (data) {
@@ -425,8 +464,8 @@ function App() {
     else if (route === 'settings') page = <SettingsPage data={data} session={session} actions={act} notify={notify} refresh={refresh} updateSession={updateSession}/>;
   }
   if (sessionLoading) return <div className="boot-mark">C<span>•</span></div>;
-  if (error && !session) return <><AuthView invite={invite} signedIn={session?.user} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
-  if (!session?.user || invite) return <><AuthView invite={invite} signedIn={session?.user} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
+  if (error && !session) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
+  if (!session?.user || invite) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
   return <><AppShell session={session} route={route} go={go} actions={act} clock={clock} refresh={refresh} onOrgChange={changeOrganization} onLogout={logout} liveState={liveState}>{loading ? <div className="loading-line"/> : error ? <div className="panel"><Empty icon="!" title="Could not load this view">{error} <Button onClick={() => { setError(''); refresh(); }}>Try again</Button></Empty></div> : page}</AppShell><Dialog dialog={dialog} session={session} onClose={() => setDialog(null)} onSubmit={submitDialog} busy={dialogBusy}/><Toast toast={toast}/></>;
 }
 
