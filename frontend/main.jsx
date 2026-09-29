@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { mountOfficeCanvas, officeMetrics } from '../public/office-canvas.js';
+import { provenanceForEditedFields } from './spec-provenance.js';
 
 const NAV = [
   ['overview', 'Overview', '⌂'], ['employees', 'Employees', '◉'], ['tasks', 'Tasks', '↗'],
@@ -413,7 +414,8 @@ function App() {
       if (type === 'employee') {
         const current = data.employee?.spec || data.specDraft || {}, selectedTools = new FormData(form).getAll('tools');
         const metrics = lines(values.successMetrics).map((line) => line.split('|').map((part) => part.trim())).filter(([name]) => name).map(([name, target]) => ({ name, target: Number(target) }));
-        const payload = { name: values.name, title: values.title, department: values.department, avatar: values.avatar || '◉', profileId: values.profileId || null, identity: { name: values.name, title: values.title, departmentId: values.department, avatarId: values.avatar || '◉' }, mission: values.mission, responsibilities: lines(values.responsibilities), successMetrics: metrics, capabilities: capabilityRows(values.capabilities), tools: selectedTools, policies: lines(values.policies), coworkers: lines(values.coworkers), evaluationPolicy: values.evaluationPolicy, provenance: current.provenance || [{ source: 'Manager input', confidence: 1 }] };
+        const payload = { name: values.name, title: values.title, department: values.department, avatar: values.avatar || '◉', profileId: values.profileId || null, identity: { name: values.name, title: values.title, departmentId: values.department, managerId: current.identity?.managerId, avatarId: values.avatar || '◉' }, mission: values.mission, responsibilities: lines(values.responsibilities), successMetrics: metrics, capabilities: capabilityRows(values.capabilities), tools: selectedTools, policies: lines(values.policies), coworkers: lines(values.coworkers), evaluationPolicy: values.evaluationPolicy };
+        payload.provenance = provenanceForEditedFields(current, payload, current.provenance || [{ source: 'Manager input', confidence: 1 }]);
         await api(data.employee ? '/api/employees/' + encodeURIComponent(data.employee.id) + '/spec' : '/api/employees', { method: data.employee ? 'PUT' : 'POST', body: JSON.stringify(payload) }); notify(data.employee ? 'New spec version saved. Run probation again.' : 'Employee draft created. Run probation next.');
       } else if (type === 'task') { await api('/api/workflows', { method: 'POST', body: JSON.stringify({ employeeId: values.employeeId, goal: values.goal }) }); go('tasks'); notify('Task queued. Its audit trail will update live.'); }
       else if (type === 'run') { const result = await api('/api/simulations/' + encodeURIComponent(values.simulationId) + '/run', { method: 'POST', body: JSON.stringify({ employeeId: values.employeeId }) }); notify('Simulation ' + (result.passed ? 'passed' : 'needs review') + ' · ' + Math.round(result.score * 100) + '%'); }

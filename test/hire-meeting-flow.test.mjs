@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
+import { provenanceForEditedFields } from '../frontend/spec-provenance.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
@@ -211,6 +212,15 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   const mismatchedEmployee = await request('POST', '/api/employees', { cookie: ownerCookie, body: employeeBody(draft, 'Mismatched citation', mismatchedProvenance) });
   assert.equal(mismatchedEmployee.statusCode, 400);
   assert.match(mismatchedEmployee.json().message, /does not support EmployeeSpec field: mission/);
+
+  const editedDraft = { ...draft, mission: `${draft.mission} Escalate weekly exceptions to the operations manager.` };
+  const editedDraftBody = employeeBody(editedDraft, 'Manager-edited draft', draft.provenance);
+  editedDraftBody.identity = { ...editedDraft.identity, name: 'Manager-edited draft' };
+  editedDraftBody.provenance = provenanceForEditedFields(draft, editedDraftBody, draft.provenance);
+  const editedDraftEmployee = await request('POST', '/api/employees', { cookie: ownerCookie, body: editedDraftBody });
+  assert.equal(editedDraftEmployee.statusCode, 201, editedDraftEmployee.body);
+  assert.ok(editedDraftEmployee.json().spec.provenance.some((item) => item.field === 'mission' && item.source === 'Manager input'));
+  assert.ok(editedDraftEmployee.json().spec.provenance.some((item) => item.field === 'responsibilities' && item.source === 'Customer Refund SOP.txt'));
 
   const employees = await Promise.all([
     createEmployee(ownerCookie, draft, 'Refund Specialist A'),
