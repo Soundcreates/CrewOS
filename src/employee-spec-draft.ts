@@ -80,6 +80,29 @@ export function normalizedEvidence(value: unknown): string {
   return String(value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+const provenanceStopwords = new Set(['about', 'after', 'against', 'also', 'and', 'are', 'before', 'being', 'by', 'for', 'from', 'has', 'have', 'into', 'its', 'not', 'of', 'on', 'or', 'over', 'the', 'their', 'through', 'to', 'under', 'using', 'via', 'was', 'were', 'when', 'where', 'with', 'within']);
+
+function evidenceTokens(value: unknown) {
+  return new Set((normalizedEvidence(value).match(/[a-z0-9]+/g) || []).filter((token) => token.length > 2 && !provenanceStopwords.has(token)));
+}
+
+export function provenanceSupportsField(value: unknown, evidence: unknown): boolean {
+  const quote = normalizedEvidence(evidence);
+  const quoteTokens = evidenceTokens(evidence);
+  if (quoteTokens.size < 2) return false;
+  const candidates = (Array.isArray(value) ? value : [value]).map((item) => item && typeof item === 'object'
+    ? Object.values(item).filter((part) => part == null || ['string', 'number', 'boolean'].includes(typeof part)).join(' ')
+    : String(item ?? ''));
+  return candidates.some((candidate) => {
+    const text = normalizedEvidence(candidate);
+    if (!text) return false;
+    if (text.includes(quote) || quote.includes(text)) return true;
+    const fieldTokens = evidenceTokens(candidate);
+    const shared = [...fieldTokens].filter((token) => quoteTokens.has(token)).length;
+    return shared >= 2 && shared / fieldTokens.size >= 0.5;
+  });
+}
+
 export function provenanceForDraft(spec: DraftSpec, sources: DraftSource[], proposed: unknown = []): EmployeeProvenance[] {
   const fields: (keyof DraftSpec)[] = ['mission', 'responsibilities', 'successMetrics', 'capabilities', 'evaluationPolicy'];
   const provenance: EmployeeProvenance[] = [];
@@ -91,7 +114,7 @@ export function provenanceForDraft(spec: DraftSpec, sources: DraftSource[], prop
     const field = fieldName as keyof DraftSpec;
     const source = sources.find((item) => item.name === citation.source);
     const evidence = String(citation.evidence || '').trim().slice(0, 500);
-    if (!source || evidence.length < 8 || !normalizedEvidence(source.text).includes(normalizedEvidence(evidence))) continue;
+    if (!source || evidence.length < 8 || !normalizedEvidence(source.text).includes(normalizedEvidence(evidence)) || !provenanceSupportsField(spec[field], evidence)) continue;
     if (provenance.some((item) => item.field === field)) continue;
     provenance.push({ field, source: source.name, evidence, confidence: 0.85 });
   }

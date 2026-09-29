@@ -169,6 +169,13 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(forgedEmployee.statusCode, 400);
   assert.match(forgedEmployee.json().message, /does not match a document in this workspace/);
 
+  const mismatchedProvenance = draft.provenance.map((item) => item.field === 'mission'
+    ? { field: 'mission', source: 'Customer Refund SOP.txt', evidence: 'Refund requests over $500 require manager approval; do not issue the refund before approval.' }
+    : item);
+  const mismatchedEmployee = await request('POST', '/api/employees', { cookie: ownerCookie, body: employeeBody(draft, 'Mismatched citation', mismatchedProvenance) });
+  assert.equal(mismatchedEmployee.statusCode, 400);
+  assert.match(mismatchedEmployee.json().message, /does not support EmployeeSpec field: mission/);
+
   const employees = await Promise.all([
     createEmployee(ownerCookie, draft, 'Refund Specialist A'),
     createEmployee(ownerCookie, draft, 'Refund Specialist B'),

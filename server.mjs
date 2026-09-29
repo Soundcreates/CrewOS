@@ -14,7 +14,7 @@ import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
 import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
 import { compileSimulationPassIf, passIfMatches } from './build/simulation-scoring.js';
-import { compileFallback, normalizedEvidence, provenanceForDraft } from './build/employee-spec-draft.js';
+import { compileFallback, normalizedEvidence, provenanceForDraft, provenanceSupportsField } from './build/employee-spec-draft.js';
 import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
 import { checkPolicy, PolicyValidationError, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
@@ -499,7 +499,7 @@ function specFieldValue(spec, field) {
   return second ? spec?.[first]?.[second] : spec?.[first];
 }
 
-async function normalizeProvenance(orgId, value, historicalSpec = null) {
+async function normalizeProvenance(orgId, value, historicalSpec = null, fieldSpec = historicalSpec) {
   const raw = Array.isArray(value) ? value.slice(0, 35) : [{ source: 'Manager input', confidence: 1 }];
   const refs = raw.map((source) => {
     const field = source?.field ? cleanString(String(source.field), 'Provenance field', 100) : null;
@@ -532,7 +532,11 @@ async function normalizeProvenance(orgId, value, historicalSpec = null) {
       const item = refs[index];
       if (item.source === 'Manager input' || item.source === 'Unattributed draft inference' || item.source === 'Manager edit') continue;
       const text = sourceText.get(item.source);
-      if (text && normalizedEvidence(text).includes(normalizedEvidence(item.evidence))) continue;
+      if (text && normalizedEvidence(text).includes(normalizedEvidence(item.evidence))) {
+        if (!item.field || !fieldSpec || provenanceSupportsField(specFieldValue(fieldSpec, item.field), item.evidence)) continue;
+        if (historicalSpec) { refs[index] = null; continue; }
+        throw new HttpError(400, `Provenance excerpt does not support EmployeeSpec field: ${item.field}.`);
+      }
       if (!historicalSpec) throw new HttpError(400, `Provenance excerpt does not match a document in this workspace: ${item.source}.`);
       refs[index] = null;
     }
@@ -561,11 +565,9 @@ async function normalizeSpec(orgId, input, employee, userId, version) {
     name: cleanString(capability.name, 'Capability name', 100),
     description: cleanString(capability.description, 'Capability description', 300, 0),
   }));
-  const sourceRefs = await normalizeProvenance(orgId, input.provenance);
-  for (const field of provenanceFields) if (!sourceRefs.some((item) => item.field === field)) sourceRefs.push({ field, source: 'Manager input', confidence: 1 });
   const profileId = input.profileId ? cleanString(String(input.profileId), 'Solari profile', 120) : null;
   if (profileId && !(await get('SELECT id FROM solari_profiles WHERE id=? AND org_id=?', profileId, orgId))) throw new HttpError(400, 'Choose a Solari profile from this workspace.');
-  return buildEmployeeSpec({
+  const spec = buildEmployeeSpec({
     id: employee.id,
     version,
     profileId,
@@ -582,8 +584,11 @@ async function normalizeSpec(orgId, input, employee, userId, version) {
     policies: textList(input.policies, 'Policy reference', 30, 100),
     coworkers: textList(input.coworkers, 'Coworker ID', 50, 100),
     evaluationPolicy: cleanString(String(input.evaluationPolicy ?? 'Pass probation simulations at the configured threshold.'), 'Evaluation policy', 1000),
-    provenance: sourceRefs,
+    provenance: [],
   });
+  spec.provenance = await normalizeProvenance(orgId, input.provenance, null, spec);
+  for (const field of provenanceFields) if (!spec.provenance.some((item) => item.field === field)) spec.provenance.push({ field, source: 'Manager input', confidence: 1 });
+  return spec;
 }
 async function storeSpec(orgId, employee, input, userId) {
   const previous = (await get('SELECT version,data FROM employee_specs WHERE employee_id=? ORDER BY version DESC LIMIT 1', employee.id));
