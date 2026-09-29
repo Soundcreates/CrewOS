@@ -22,5 +22,5 @@ test('Neon Auth session parsing accepts valid identities and rejects incomplete 
 
 test('Neon Auth cookies can be proxied as same-origin cookies without upstream domains', () => {
   assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/dbname/auth; Domain=auth.neon.tech; HttpOnly; Secure'), 'neon.session=x; HttpOnly; Secure; Path=/');
-  assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/; HttpOnly'), 'neon.session=x; Path=/; HttpOnly');
+  assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/; HttpOnly'), 'neon.session=x; HttpOnly; Path=/');
 });
