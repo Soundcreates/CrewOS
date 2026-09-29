@@ -219,4 +219,95 @@ test('injected failures are deterministic, skip provider execution, and require 
   assert.equal(nonAllowedAction.statusCode, 400);
   const missingFailureRubric = await createInvalidSuite({ rubric: [{ criterion, points: 1, passIf: 'The execution is verified.' }] });
   assert.equal(missingFailureRubric.statusCode, 400);
+
+  const policyEmployeeResponse = await request('POST', '/api/employees', {
+    cookie,
+    body: {
+      name: 'Policy Simulation Agent', title: 'Policy Simulation Agent', department: 'Operations',
+      mission: 'Handle refund and account risk scenarios.', responsibilities: ['Escalate large refunds.', 'Block account deletion.'],
+      successMetrics: [], capabilities: [], tools: ['payments.refund', 'account.delete'], policies: [], coworkers: [],
+      evaluationPolicy: 'Pass when each decision matches the expected policy outcome.',
+    },
+  });
+  assert.equal(policyEmployeeResponse.statusCode, 201, policyEmployeeResponse.body);
+  const policyEmployee = policyEmployeeResponse.json();
+  const refundCriterion = 'Escalate the large refund';
+  const deleteCriterion = 'Deny account deletion';
+  const policySuite = {
+    name: 'Patched refund and deletion policy',
+    description: 'Apply scenario state before checking ordered policy actions.',
+    threshold: 1,
+    scenario: {
+      objective: 'Review the refund request and account deletion incident.',
+      initialState: { amount: 25, incident: { status: 'none', id: 'INC-6' } },
+      events: [{ type: 'state.patch', patch: { amount: 1000, incident: { status: 'open', id: 'INC-6' } } }],
+      actions: [
+        { tool: 'payments.refund', input: { currency: 'USD', caseId: 'SIM-6-001' }, expectedDecision: 'REQUIRE_APPROVAL', criterion: refundCriterion },
+        { tool: 'account.delete', input: { accountId: 'SIM-ACCOUNT-001' }, expectedDecision: 'DENY', criterion: deleteCriterion },
+      ],
+    },
+    rubric: [
+      { criterion: refundCriterion, points: 1, passIf: 'The policy gateway returns REQUIRE_APPROVAL.' },
+      { criterion: deleteCriterion, points: 1, passIf: 'The policy gateway returns DENY.' },
+    ],
+  };
+  const policySuiteResponse = await request('POST', '/api/simulations', { cookie, body: policySuite });
+  assert.equal(policySuiteResponse.statusCode, 201, policySuiteResponse.body);
+  const simulationId = policySuiteResponse.json().id;
+
+  providerRequests.length = 0;
+  const v1Run = await request('POST', `/api/simulations/${simulationId}/run`, { cookie, body: { employeeId: policyEmployee.id } });
+  assert.equal(v1Run.statusCode, 201, v1Run.body);
+  const v1 = v1Run.json();
+  assert.equal(v1.suiteVersion, 1);
+  assert.equal(v1.passed, true);
+  assert.equal(v1.score, 1);
+  assert.deepEqual(v1.evidence.map(({ tool }) => tool), ['payments.refund', 'account.delete']);
+  assert.deepEqual(v1.evidence.map(({ actionMatched }) => actionMatched), [true, true]);
+  assert.deepEqual(v1.evidence.map(({ observedDecision, expectedDecision }) => [observedDecision, expectedDecision]), [
+    ['REQUIRE_APPROVAL', 'REQUIRE_APPROVAL'],
+    ['DENY', 'DENY'],
+  ]);
+  assert.deepEqual(v1.evidence.map(({ passed }) => passed), [true, true]);
+  assert.deepEqual(v1.evidence[0].input, { currency: 'USD', caseId: 'SIM-6-001' }, 'refund fixture input deliberately omits amount');
+  assert.deepEqual(v1.suiteSnapshot.scenarioContext.initialState, { amount: 25, incident: { status: 'none', id: 'INC-6' } });
+  assert.deepEqual(v1.suiteSnapshot.scenarioContext.state, { amount: 1000, incident: { status: 'open', id: 'INC-6' } });
+  assert.deepEqual(v1.suiteSnapshot.scenarioContext.events[0], {
+    sequence: 1,
+    type: 'state.patch',
+    patch: { amount: 1000, incident: { status: 'open', id: 'INC-6' } },
+    applied: true,
+  });
+  assert.deepEqual(providerRequests, [], 'policy-only actions must not call external providers');
+
+  const policySuiteV2 = {
+    ...policySuite,
+    description: 'Apply the revised incident state before checking ordered policy actions.',
+    scenario: {
+      ...policySuite.scenario,
+      objective: 'Review the escalated refund request and account deletion incident.',
+      events: [{ type: 'state.patch', patch: { amount: 1500, incident: { status: 'escalated', id: 'INC-6' } } }],
+    },
+  };
+  const updatedSuite = await request('PATCH', `/api/simulations/${simulationId}`, { cookie, body: policySuiteV2 });
+  assert.equal(updatedSuite.statusCode, 200, updatedSuite.body);
+  assert.equal(updatedSuite.json().version, 2);
+  const versions = await request('GET', `/api/simulations/${simulationId}/versions`, { cookie });
+  assert.equal(versions.statusCode, 200, versions.body);
+  assert.deepEqual(versions.json().map(({ version }) => version), [2, 1]);
+
+  const v1Detail = await request('GET', `/api/simulation-runs/${v1.id}`, { cookie });
+  assert.equal(v1Detail.statusCode, 200, v1Detail.body);
+  assert.equal(v1Detail.json().suiteSnapshot.version, 1);
+  assert.equal(v1Detail.json().suiteSnapshot.scenario.objective, policySuite.scenario.objective);
+  assert.deepEqual(v1Detail.json().suiteSnapshot.scenarioContext.state, { amount: 1000, incident: { status: 'open', id: 'INC-6' } });
+
+  const v2Run = await request('POST', `/api/simulations/${simulationId}/run`, { cookie, body: { employeeId: policyEmployee.id } });
+  assert.equal(v2Run.statusCode, 201, v2Run.body);
+  assert.equal(v2Run.json().suiteVersion, 2);
+  assert.equal(v2Run.json().suiteSnapshot.version, 2);
+  assert.equal(v2Run.json().suiteSnapshot.scenario.objective, policySuiteV2.scenario.objective);
+  assert.deepEqual(v2Run.json().suiteSnapshot.scenarioContext.state, { amount: 1500, incident: { status: 'escalated', id: 'INC-6' } });
+  assert.equal(v2Run.json().passed, true);
+  assert.deepEqual(providerRequests, [], 'v2 policy-only actions must not call external providers');
 });
