@@ -7,15 +7,24 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Reconcile dashboard state after WebSocket reconnect (`b205194`).
 - [x] Add manager-reviewed agent delegation with evidence and a normal guarded workflow (`f1bd278`).
 - [x] Show verified task success rates per employee and cover the API/UI path.
-- [ ] Finish local report-scope audit; list service-backed acceptance that still needs credentials and deployment.
+- [x] Finish local report-scope audit; local build/tests pass, the core npm package passes `npm pack --dry-run`, and the remaining code/runtime gaps are documented below.
+- [ ] Complete the broader backend TypeScript migration; core domain modules are TypeScript, but the main API and provider/database adapters remain JavaScript ESM.
+- [ ] Validate service-backed behavior and finish the report's live demo/deployment gates.
 
-## Current item: Neon database and authentication
+## Current item: live service acceptance
 
 - [x] Confirm Neon uses standard PostgreSQL URLs, branch-specific Managed Better Auth endpoints, and server-managed httpOnly session cookies.
 - [x] Wire production PostgreSQL and app sessions to Neon while preserving local SQLite development and workspace RBAC; use transaction-scoped migration locks for Neon’s pooled connection and keep all `crewos_` app cookies out of Neon Auth requests.
 - [x] Require both Neon URLs together and reject connection/Auth URLs that point to different Neon branches or databases.
 - [x] Default app session and Jira OAuth cookies to `Secure` in production, while retaining local HTTP development support.
 - [ ] Validate sign-up, sign-in, session restore, invitations, sign-out, and protected API access against a live Neon branch.
+
+## Remaining acceptance gates
+
+- [ ] Neon: live PostgreSQL migrations, auth/session/invitation flow, and tenant isolation.
+- [ ] Solari/Jira/OpenAI/Pinecone: live browser and desktop actions, <2s launch/replay, source/retrieval quality, and provider usage/grade checks. Solari-side egress pinning or a proxy is still needed because the provider resolves navigation DNS after the app's preflight; the SDK does not provide headless sandbox recordings.
+- [ ] External MCP: configure a trusted operator verifier module and validate postconditions against a live HTTPS server; outbound dispatch intentionally stays blocked until then.
+- [ ] Runtime: multi-process concurrency/recovery stress, browser interaction review, hire-to-meeting demo, and production deployment.
 
 ## Commit cadence
 
@@ -121,6 +130,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Exercise the independent evaluator through a queued workflow; assert the distinct grader model receives verified tool evidence and returns a persisted score.
 - [x] Run the Python PDF/DOCX extraction regressions as part of `npm test` and declare their parser dependencies in `requirements.txt`.
 - [x] Document every direct runtime environment variable in `.env.example`, including the required same-branch Neon database/Auth pair and optional provider settings.
+- [x] Confirm the standalone `solari-crew-core` package contents with `npm pack --workspace solari-crew-core --dry-run`; compiled ESM and declarations are included and no archive was published.
 - [x] Document the guarded multi-workflow stress runner and expose its concurrency/polling parameters in `.env.example`.
 - [x] Retrieve provider-billed Solari usage only for browser session IDs recorded in the requesting workspace, using the per-session usage endpoint; tests prove two workspaces cannot query each other's sessions.
 - [x] Bound and test parsing of Solari provider usage responses while preserving the vendor payload.
