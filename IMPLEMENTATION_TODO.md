@@ -106,6 +106,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Exercise the Phase 5 gate with both a PDF job description and TXT SOP, manager responsibility edit, provenance, and saved version history.
 - [x] Run the Python PDF/DOCX extraction regressions as part of `npm test` and declare their parser dependencies in `requirements.txt`.
 - [x] Document every direct runtime environment variable in `.env.example`, including the required same-branch Neon database/Auth pair and optional provider settings.
+- [x] Document the guarded multi-workflow stress runner and expose its concurrency/polling parameters in `.env.example`.
 - [x] Retrieve provider-billed Solari usage only for browser session IDs recorded in the requesting workspace, using the per-session usage endpoint; tests prove two workspaces cannot query each other's sessions.
 - [x] Bound and test parsing of Solari provider usage responses while preserving the vendor payload.
 - [x] Keep provider-billed Solari usage scoped to workspace-owned per-session IDs and bound each dashboard lookup to 25 sessions.
