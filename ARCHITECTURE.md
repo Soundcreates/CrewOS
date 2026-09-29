@@ -63,7 +63,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 
 ### Persistence and integrations
 
-- `lib/db.mjs` uses Node's built-in SQLite and local password sessions in development. Production uses `pg.Pool` with Neon’s pooled PostgreSQL URL and requires `NEON_AUTH_BASE_URL` for the matching Managed Better Auth branch. Schema migrations use transaction-scoped advisory locks so they work through Neon’s transaction-mode pooler. The same-origin `/api/auth/neon/*` proxy preserves Neon’s httpOnly cookies without forwarding CrewOS's app session cookie; the API validates the Neon session before mapping the verified identity to the app's `users.auth_user_id`, workspace memberships, and role-scoped app session. Neon Auth owns passwords and identity; CrewOS retains workspace roles and invitations.
+- `lib/db.mjs` uses Node's built-in SQLite and local password sessions in development. Production uses `pg.Pool` with Neon’s pooled PostgreSQL URL and requires `NEON_AUTH_BASE_URL` for the matching Managed Better Auth branch. Schema migrations use transaction-scoped advisory locks so they work through Neon’s transaction-mode pooler. The same-origin `/api/auth/neon/*` proxy preserves Neon’s httpOnly cookies and strips CrewOS-owned cookies; the API validates the Neon session before mapping the verified identity to the app's `users.auth_user_id`, workspace memberships, and role-scoped app session. Neon Auth owns passwords and identity; CrewOS retains workspace roles and invitations.
 - Employee specs, versions, workflow/task state, events, integrations, meetings, simulations, and relational memory are stored in SQLite or PostgreSQL.
 - Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenAI embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
 - Solari handles isolated browser, desktop, and sandbox execution. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
@@ -78,6 +78,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |
 | 2D canvas renderer | Native Canvas 2D office renderer |
 | Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
+| Multimodal memory | Current memory stores text and embeddings; Solari recordings are replay evidence, not ingested memory, and image/audio/video ingestion is not implemented |
 | WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
 | External MCP execution with verification | Discovery is available; a trusted operator verifier module is supported, but dispatch stays blocked until one is configured and independently verifies each action |
 
