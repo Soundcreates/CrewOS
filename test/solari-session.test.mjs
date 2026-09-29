@@ -11,7 +11,7 @@ process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'session.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
-const { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession } = await import('../lib/solari.mjs');
+const { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession, verifySandboxEcho } = await import('../lib/solari.mjs');
 const { closeDatabase } = await import('../lib/db.mjs');
 
 after(async () => {
@@ -70,6 +70,12 @@ test('requires browser text verification after the final mutation', () => {
     { action: 'click', selector: 'button[type="submit"]' },
     { action: 'assertText', text: 'Saved' },
   ]).length, 2);
+});
+
+test('sandbox echo verification checks the requested output as well as its exit code', () => {
+  assert.equal(verifySandboxEcho({ message: 'hello' }, { exitCode: 0, stdout: 'hello\n' }).verified, true);
+  assert.equal(verifySandboxEcho({ message: 'hello' }, { exitCode: 0, stdout: 'wrong\n' }).verified, false);
+  assert.equal(verifySandboxEcho({ message: 'hello' }, { exitCode: 1, stdout: 'hello\n' }).verified, false);
 });
 
 test('accepts only credential-free HTTP browser targets', () => {

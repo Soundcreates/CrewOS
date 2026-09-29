@@ -19,7 +19,7 @@ import { completedWorkflowSteps, workflowProgress } from './build/workflow-progr
 import { checkPolicy, PolicyValidationError, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
-import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
+import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool, verifySandboxEcho } from './lib/solari.mjs';
 import { decryptSecret, encryptSecret, getSecret, removeSecret, storeSecret } from './lib/secrets.mjs';
 import { buildEmployeeSpec, parseEmployeeCapabilities } from './build/employee-spec.js';
 
@@ -1126,7 +1126,7 @@ async function verifyTool(orgId, tool, output, goal = '', workflowStartedAt = nu
     return { verified: exists, evidence: { issueKey: output.issueKey || output.issueId, url: output.url } };
   }
   if (tool === 'jira.delete_issue') return { verified: !(await jiraIssueExists(orgId, output.deletedId)), evidence: { deletedId: output.deletedId } };
-  if (tool === 'solari.sandbox.echo') return { verified: output.exitCode === 0, evidence: { exitCode: output.exitCode, stdout: output.stdout } };
+  if (tool === 'solari.sandbox.echo') return verifySandboxEcho(input, output);
   if (tool === 'solari.desktop.exec') return { verified: output.exitCode === 0, evidence: { environmentId: output.environmentId, exitCode: output.exitCode, stdout: output.stdout, stderr: output.stderr } };
   if (tool === 'solari.browser.open') {
     const httpSuccess = Number.isInteger(output.httpStatus) && output.httpStatus >= 200 && output.httpStatus < 300;
@@ -1333,7 +1333,7 @@ async function simulate(orgId, simulation, employee, userId) {
         }
         solariStartedAt = Date.now();
         const output = await runSolariTool(orgId, agentAction.tool, input, apiKey, null, runId);
-        const verification = await verifyTool(orgId, agentAction.tool, output);
+        const verification = await verifyTool(orgId, agentAction.tool, output, '', null, input);
         executionVerified = verification.verified;
         execution = verification.evidence;
         const desktopLaunchMs = desktop ? Number(parseJson((await get('SELECT metadata FROM environments WHERE id=? AND org_id=?', desktop.id, orgId))?.metadata, {}).launchMs) : NaN;
