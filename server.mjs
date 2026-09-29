@@ -1058,10 +1058,14 @@ async function verifyTool(orgId, tool, output, goal = '', workflowStartedAt = nu
   if (tool === 'jira.delete_issue') return { verified: !(await jiraIssueExists(orgId, output.deletedId)), evidence: { deletedId: output.deletedId } };
   if (tool === 'solari.sandbox.echo') return { verified: output.exitCode === 0, evidence: { exitCode: output.exitCode, stdout: output.stdout } };
   if (tool === 'solari.desktop.exec') return { verified: output.exitCode === 0, evidence: { environmentId: output.environmentId, exitCode: output.exitCode, stdout: output.stdout, stderr: output.stderr } };
-  if (tool === 'solari.browser.open') return { verified: Boolean(output.title || output.url), evidence: { url: output.url, title: output.title, sessionId: output.sessionId } };
+  if (tool === 'solari.browser.open') {
+    const httpSuccess = Number.isInteger(output.httpStatus) && output.httpStatus >= 200 && output.httpStatus < 300;
+    return { verified: httpSuccess && Boolean(output.title || output.url), evidence: { httpStatus: output.httpStatus, url: output.url, title: output.title, sessionId: output.sessionId } };
+  }
   if (tool === 'solari.browser.interact') {
     const assertions = Array.isArray(output.assertions) ? output.assertions : [];
-    const assertionsPassed = assertions.length > 0 && assertions.every((item) => item.visible === true);
+    const lastMutationIndex = output.lastMutationIndex;
+    const assertionsPassed = Number.isInteger(lastMutationIndex) && lastMutationIndex >= 0 && assertions.some((item) => item.visible === true && Number.isInteger(item.index) && item.index > lastMutationIndex) && assertions.every((item) => item.visible === true);
     const visibleResult = Boolean((output.title || output.url) && assertionsPassed);
     const issueTask = `${goal}\n${output.url || ''}\n${output.title || ''}`;
     if (visibleResult && /\b(?:jira|atlassian)\b/i.test(issueTask) && /\b(?:create|file|submit|raise|log|open|add|record)\b/i.test(goal) && /\b(?:issue|ticket|work item|bug)\b/i.test(goal)) {
