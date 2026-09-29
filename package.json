@@ -19,7 +19,7 @@
     "dev": "node --watch server.mjs",
     "prememory:migrate": "npm run build:ts",
     "pretest": "npm run build",
-    "test": "node --test",
+    "test": "python3 -m unittest discover -s test -p 'test_extract_document_*.py' && node --test",
     "memory:migrate": "node scripts/migrate-memory-vectors.mjs"
   },
   "dependencies": {

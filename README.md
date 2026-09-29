@@ -26,8 +26,10 @@ See [MVP_DEMO_GUIDE.md](MVP_DEMO_GUIDE.md) for the local hire-through-meeting fl
 Install the Python parsers to extract uploaded PDF and DOCX files:
 
 ```sh
-python3 -m pip install pypdf python-docx
+python3 -m pip install -r requirements.txt
 ```
+
+`npm test` runs both Python document-extraction checks and the Node suite; it builds TypeScript and the dashboard first and does not start the app server.
 
 The server binds to `127.0.0.1:4173` by default. Set `HOST`, `PORT`, and `APP_ORIGIN` when placing it behind a reverse proxy. Set `DATABASE_FILE` if the default local database path is unsuitable. `NEON_AUTH_BASE_URL` is branch-specific, so point each preview or staging deployment at the Auth endpoint paired with its `DATABASE_URL`.
 
