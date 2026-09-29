@@ -213,40 +213,50 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'pre_meeting').length, 2);
   assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'meeting_turn').length, 2);
 
-  const followupAction = await request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
+  const followupActions = await Promise.all(employees.map(async (employee, index) => request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
     cookie: ownerCookie,
-    body: { title: 'Issue the approved $500 refund for case FOLLOWUP-500 and record the outcome.', employeeId: employees[0].id },
-  });
-  assert.equal(followupAction.statusCode, 201, followupAction.body);
-  assert.equal(followupAction.json().status, 'open');
-  assert.equal(followupAction.json().employee_id, employees[0].id);
+    body: { title: `Issue the approved $500 refund for case FOLLOWUP-500-${index + 1} and record the outcome.`, employeeId: employee.id },
+  })));
+  for (const [index, followupAction] of followupActions.entries()) {
+    assert.equal(followupAction.statusCode, 201, followupAction.body);
+    assert.equal(followupAction.json().status, 'open');
+    assert.equal(followupAction.json().employee_id, employees[index].id);
+  }
 
-  const actionStart = await request('POST', `/api/action-items/${followupAction.json().id}/start`, { cookie: ownerCookie, body: {} });
-  assert.equal(actionStart.statusCode, 202, actionStart.body);
-  assert.equal(actionStart.json().actionItemId, followupAction.json().id);
-  assert.equal(actionStart.json().status, 'queued');
+  const actionStarts = await Promise.all(followupActions.map((followupAction) => request('POST', `/api/action-items/${followupAction.json().id}/start`, { cookie: ownerCookie, body: {} })));
+  for (const [index, actionStart] of actionStarts.entries()) {
+    assert.equal(actionStart.statusCode, 202, actionStart.body);
+    assert.equal(actionStart.json().actionItemId, followupActions[index].json().id);
+    assert.equal(actionStart.json().status, 'queued');
+  }
 
-  const workflow = await waitForWorkflow(ownerCookie, actionStart.json().workflowId);
-  assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
-  assert.equal(workflow.result.verified, true);
-  assert.equal(workflow.plan.length, 1);
-  assert.equal(workflow.plan[0].tool, 'payments.refund');
-  assert.equal(workflow.toolRuns.length, 1);
-  assert.equal(workflow.toolRuns[0].tool, 'payments.refund');
-  assert.equal(workflow.toolRuns[0].status, 'completed');
-  assert.equal(workflow.result.steps[0].output.status, 'simulated');
-  assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
-  assert.equal(workflow.result.steps[0].evidence.amount, 500);
-  assert.equal(workflow.result.steps[0].evidence.caseId, 'FOLLOWUP-500');
+  const workflows = await Promise.all(actionStarts.map((actionStart) => waitForWorkflow(ownerCookie, actionStart.json().workflowId)));
+  for (const [index, workflow] of workflows.entries()) {
+    assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
+    assert.equal(workflow.result.verified, true);
+    assert.equal(workflow.plan.length, 1);
+    assert.equal(workflow.plan[0].tool, 'payments.refund');
+    assert.equal(workflow.toolRuns.length, 1);
+    assert.equal(workflow.toolRuns[0].tool, 'payments.refund');
+    assert.equal(workflow.toolRuns[0].status, 'completed');
+    assert.equal(workflow.result.steps[0].output.status, 'simulated');
+    assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
+    assert.equal(workflow.result.steps[0].evidence.amount, 500);
+    assert.equal(workflow.result.steps[0].evidence.caseId, `FOLLOWUP-500-${index + 1}`);
+  }
 
   const persistedAction = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
-  const linkedAction = persistedAction.json().actionItems.find((item) => item.id === followupAction.json().id);
-  assert.equal(linkedAction.workflow_id, workflow.id);
-  assert.equal(linkedAction.workflow_status, 'completed');
-  assert.equal(linkedAction.status, 'in_progress');
+  for (const [index, followupAction] of followupActions.entries()) {
+    const linkedAction = persistedAction.json().actionItems.find((item) => item.id === followupAction.json().id);
+    assert.equal(linkedAction.workflow_id, workflows[index].id);
+    assert.equal(linkedAction.workflow_status, 'completed');
+    assert.equal(linkedAction.status, 'in_progress');
+  }
   const refunds = await request('GET', '/api/refunds', { cookie: ownerCookie });
   assert.equal(refunds.statusCode, 200, refunds.body);
-  assert.ok(refunds.json().some((refund) => refund.workflow_id === workflow.id && refund.case_id === 'FOLLOWUP-500' && Number(refund.amount) === 500 && refund.status === 'simulated'));
+  for (const [index, workflow] of workflows.entries()) {
+    assert.ok(refunds.json().some((refund) => refund.workflow_id === workflow.id && refund.case_id === `FOLLOWUP-500-${index + 1}` && Number(refund.amount) === 500 && refund.status === 'simulated'));
+  }
 
   const otherSignup = await request('POST', '/api/auth/signup', {
     body: { name: 'Other Owner', email: 'other-owner@example.test', password: 'other-password-123', organization: 'Separate Workspace' },
