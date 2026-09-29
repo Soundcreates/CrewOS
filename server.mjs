@@ -889,12 +889,7 @@ async function executeTool(orgId, userId, employeeId, workflowId, stepIndex, too
 }
 async function verifyTool(orgId, tool, output, goal = '', workflowStartedAt = null) {
   if (!output || output.ok === false) return { verified: false, evidence: output ?? { message: 'No result received.' } };
-  if (tool.startsWith('mcp.')) {
-    const match = /^mcp\.([^.]+)\.(.+)$/.exec(tool);
-    const connection = match ? await get('SELECT tools FROM mcp_connections WHERE id=? AND org_id=?', match[1], orgId) : null;
-    const configuredTool = parseJson(connection?.tools, []).find((item) => item.name === match?.[2]);
-    return verifyMcpToolResult(output, { readOnly: configuredTool?.readOnly === true });
-  }
+  if (tool.startsWith('mcp.')) return verifyMcpToolResult(output);
   if (tool === 'jira.create_issue') {
     const exists = await jiraIssueExists(orgId, output.issueKey || output.issueId);
     return { verified: exists, evidence: { issueKey: output.issueKey || output.issueId, url: output.url } };

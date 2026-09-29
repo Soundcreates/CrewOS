@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPinnedMcpLookup, validateMcpArguments, validateMcpEndpoint, verifyMcpToolResult } from '../lib/mcp.mjs';
+import { callMcpTool, createPinnedMcpLookup, dispatchMcpTool, updateMcpTask, validateMcpArguments, validateMcpEndpoint, verifyMcpToolResult } from '../lib/mcp.mjs';
 
 test('MCP gateway validates nested tool arguments and schema constraints', () => {
   const schema = {
@@ -32,12 +32,37 @@ test('MCP gateway rejects malformed or unsupported remote schemas', () => {
   assert.throws(() => validateMcpArguments({ type: 'string' }, {}), /supported object input schemas/);
 });
 
-test('MCP verifier only treats successful read-only responses as verified', () => {
-  assert.equal(verifyMcpToolResult({ ok: true, content: [] }, { readOnly: true }).verified, true);
-  assert.equal(verifyMcpToolResult({ ok: false, content: [] }, { readOnly: true }).verified, false);
-  const writeResult = verifyMcpToolResult({ ok: true, content: [{ type: 'text', text: 'Created record 42' }] });
+test('external MCP actions are blocked before dispatch without a local verifier', async () => {
+  let dispatched = false;
+  await assert.rejects(dispatchMcpTool(async () => {
+    dispatched = true;
+    return { ok: true };
+  }), /No request was sent/);
+  assert.equal(dispatched, false);
+
+  const schema = { type: 'object', properties: {}, additionalProperties: false };
+  await assert.rejects(callMcpTool('https://mcp.example.test', null, 'write_record', {}, schema), /No request was sent/);
+  await assert.rejects(updateMcpTask('https://mcp.example.test', null, { taskId: 'task_test' }, { approved: true }), /No request was sent/);
+});
+
+test('MCP results require a local independent verifier, regardless of remote read-only hints', async () => {
+  const result = { ok: true, content: [{ type: 'text', text: 'record 42' }] };
+  assert.equal((await verifyMcpToolResult(result)).verified, false);
+  assert.equal((await verifyMcpToolResult(result, { readOnly: true })).verified, false);
+  assert.equal((await verifyMcpToolResult({ ok: false, content: [] }, async () => ({ verified: true }))).verified, false);
+
+  const independentlyVerified = await verifyMcpToolResult(result, async () => ({
+    verified: true,
+    evidence: { source: 'local-read-back', recordId: 'record-42' },
+  }));
+  assert.equal(independentlyVerified.verified, true);
+  assert.equal(independentlyVerified.evidence.source, 'local-read-back');
+
+  const unconfirmed = await verifyMcpToolResult(result, async () => ({ verified: false }));
+  assert.equal(unconfirmed.verified, false);
+  const writeResult = await verifyMcpToolResult(result);
   assert.equal(writeResult.verified, false);
-  assert.match(writeResult.evidence.reason, /independent postcondition verifier/);
+  assert.match(writeResult.evidence.reason, /local independent postcondition verifier/);
 });
 
 test('MCP endpoint validation rejects literal loopback hosts', async () => {
