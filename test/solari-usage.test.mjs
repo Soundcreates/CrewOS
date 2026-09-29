@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { getSolariUsageSessions, readSolariUsageResponse } from '../lib/solari.mjs';
+import { after, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const directory = mkdtempSync(join(tmpdir(), 'crewos-solari-usage-'));
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL'];
+const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = '';
+process.env.DATABASE_FILE = join(directory, 'usage.sqlite');
+process.env.NEON_AUTH_BASE_URL = '';
+const { getSolariUsageSessions, readSolariUsageResponse } = await import('../lib/solari.mjs');
+const { closeDatabase } = await import('../lib/db.mjs');
+
+after(async () => {
+  await closeDatabase();
+  rmSync(directory, { recursive: true, force: true });
+  for (const key of envKeys) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
+});
 
 test('Solari usage reader preserves the provider payload', async () => {
   const usage = { providerFields: [{ value: 0.2 }], totals: { customMetric: 0.04 } };

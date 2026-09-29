@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession } from '../lib/solari.mjs';
+import { after, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const directory = mkdtempSync(join(tmpdir(), 'crewos-solari-session-'));
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL'];
+const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = '';
+process.env.DATABASE_FILE = join(directory, 'session.sqlite');
+process.env.NEON_AUTH_BASE_URL = '';
+const { assertPublicHost, isPrivateAddress, validateBrowserActions, validatePublicBrowserTarget, validateSolariBrowserSession } = await import('../lib/solari.mjs');
+const { closeDatabase } = await import('../lib/db.mjs');
+
+after(async () => {
+  await closeDatabase();
+  rmSync(directory, { recursive: true, force: true });
+  for (const key of envKeys) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
+});
 
 const sessionId = 'pool-fast-1:11111111-2222-3333-4444-555555555555:org_test:1752652800000.YWJjZGVmZ2hpamts';
 const session = {
