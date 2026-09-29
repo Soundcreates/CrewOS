@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeSimulatedRefund, verifySimulatedRefund } from '../lib/simulation-tools.mjs';
+import { executeSimulatedRefund, verifySimulatedRefund } from '../build/simulation-tools.js';
 
 test('simulation refund executes and verifies only in the simulated ledger', () => {
   const input = { amount: '125.50', currency: 'usd', caseId: 'CASE-42' };

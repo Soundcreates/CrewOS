@@ -26,7 +26,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 ## Report technology alignment
 
-- [~] EmployeeSpec, policy, and memory modules have typed sources compiled to Node-compatible ESM before npm start/dev/test. The broader migration remains partial; other backend services remain JavaScript.
+- [~] EmployeeSpec, policy, memory, workflow-progress, and simulation-tools modules have typed sources compiled to Node-compatible ESM before npm start/dev/test. The broader migration remains partial; other backend services remain JavaScript.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
 - [~] Dashboard uses React with Vite (configured at the repository root); production build passes, while browser interaction acceptance remains to be verified.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { completedWorkflowSteps, workflowProgress } from '../lib/workflow-progress.mjs';
+import { completedWorkflowSteps, workflowProgress } from '../build/workflow-progress.js';
 
 test('verified step evidence survives a worker resume without marking the task complete', () => {
   const steps = [

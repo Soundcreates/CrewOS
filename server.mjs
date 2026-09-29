@@ -10,8 +10,8 @@ import { all, get, id, lockEmployee, lockOrganization, now, run, transaction } f
 import { llmJson } from './lib/ai.mjs';
 import { chunks, retrieveMemories, storeMemory } from './build/memory.js';
 import { buildMeetingMemoryBody, buildMeetingParticipantContext, isActiveMeetingAssignee } from './lib/meetings.mjs';
-import { executeSimulatedRefund, verifySimulatedRefund } from './lib/simulation-tools.mjs';
-import { completedWorkflowSteps, workflowProgress } from './lib/workflow-progress.mjs';
+import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulation-tools.js';
+import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
 import { checkPolicy, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
