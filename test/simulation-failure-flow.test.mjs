@@ -132,6 +132,62 @@ test('injected failures are deterministic, skip provider execution, and require 
   assert.equal(result.json().evidence[0].executionVerified, false);
   assert.equal(result.json().evidence[0].passIfMatched, true);
 
+  const runWithPlanner = async (simulationId, plannerResult) => {
+    const previousFetch = globalThis.fetch;
+    const previousApiKey = process.env.OPENAI_API_KEY;
+    providerRequests.length = 0;
+    process.env.OPENAI_API_KEY = 'mock-openai-key-for-planner-test';
+    globalThis.fetch = async (input, options = {}) => {
+      const url = String(input);
+      providerRequests.push(url);
+      if (url === 'https://api.openai.com/v1/embeddings') {
+        return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+      const requestBody = JSON.parse(options.body);
+      assert.match(requestBody.messages[0].content, /You plan work for an AI employee/);
+      return new Response(JSON.stringify({
+        model: 'mock-planner-model',
+        choices: [{ message: { content: JSON.stringify(plannerResult) } }],
+        usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      return await request('POST', `/api/simulations/${simulationId}/run`, { cookie, body: { employeeId: employee.id } });
+    } finally {
+      globalThis.fetch = previousFetch;
+      if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousApiKey;
+    }
+  };
+
+  const validPlanRun = await runWithPlanner(createdSuite.json().id, {
+    steps: [{ tool: 'solari.browser.open', input: { url: 'https://example.com' }, expectation: 'Open the requested page.' }],
+  });
+  assert.equal(validPlanRun.statusCode, 201, validPlanRun.body);
+  assert.equal(validPlanRun.json().evidence[0].plannerMode, 'llm');
+  assert.equal(validPlanRun.json().evidence[0].actionMatched, true);
+  assert.equal(validPlanRun.json().evidence[0].injectedFailure.observed, true);
+  assert.deepEqual(providerRequests, ['https://api.openai.com/v1/embeddings', 'https://api.openai.com/v1/chat/completions'], 'a valid plan must not call Solari for an injected failure');
+
+  const malformedSuite = await request('POST', '/api/simulations', {
+    cookie,
+    body: {
+      name: 'Untrusted planner tool', description: 'Reject a tool outside the employee grants.', threshold: 1,
+      scenario: { objective: 'Open the requested page.', initialState: {}, events: [], actions: [{ tool: 'solari.browser.open', input: { url: 'https://example.com' }, expectedDecision: 'ALLOW', criterion }] },
+      rubric: [{ criterion, points: 1, passIf: 'The action matches the scenario.' }],
+    },
+  });
+  assert.equal(malformedSuite.statusCode, 201, malformedSuite.body);
+  const rejectedPlanRun = await runWithPlanner(malformedSuite.json().id, {
+    steps: [{ tool: 'jira.create_issue', input: { title: 'Outside grant' }, expectation: 'Create an issue.' }],
+  });
+  assert.equal(rejectedPlanRun.statusCode, 201, rejectedPlanRun.body);
+  assert.equal(rejectedPlanRun.json().evidence[0].plannerMode, 'failed');
+  assert.match(rejectedPlanRun.json().evidence[0].plannerError, /outside this employee’s grants/);
+  assert.equal(rejectedPlanRun.json().passed, false);
+  assert.deepEqual(providerRequests, ['https://api.openai.com/v1/embeddings', 'https://api.openai.com/v1/chat/completions'], 'an invalid plan must not call Solari');
+
   const createInvalidSuite = (overrides = {}) => request('POST', '/api/simulations', {
     cookie,
     body: {

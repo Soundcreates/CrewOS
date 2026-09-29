@@ -101,6 +101,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Let managers add an explicit follow-up action to a completed meeting when the generated discussion has no action items; assign only active employees with an EmployeeSpec.
 - [x] Document the recorded Solari desktop command demo and the provider limit on headless sandbox playback.
 - [x] Allow simulations to include connected external integrations for DENY/REQUIRE_APPROVAL policy-only scoring; reject external ALLOW actions, require execution evidence before an ALLOW pass, and never invoke external MCP side effects during probation.
+- [x] Verify simulation planner parsing with a mocked valid tool plan and a mocked out-of-grant plan; invalid planner output fails closed without invoking Solari.
 - [x] Retrieve provider-billed Solari usage only for browser session IDs recorded in the requesting workspace, using the per-session usage endpoint; tests prove two workspaces cannot query each other's sessions.
 - [x] Bound and test parsing of Solari provider usage responses while preserving the vendor payload.
 - [x] Keep provider-billed Solari usage scoped to workspace-owned per-session IDs and bound each dashboard lookup to 25 sessions.
