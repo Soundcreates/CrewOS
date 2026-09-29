@@ -35,6 +35,6 @@ test('Neon Auth cookies can be proxied as same-origin cookies without upstream d
 });
 
 test('Neon Auth requests do not forward the app session cookie', () => {
-  assert.equal(stripApplicationSessionCookie('neon.session=x; crewos_session=private; theme=dark'), 'neon.session=x; theme=dark');
-  assert.equal(stripApplicationSessionCookie('crewos_session=private'), '');
+  assert.equal(stripApplicationSessionCookie('neon.session=x; crewos_session=private; crewos_jira_oauth=state; theme=dark'), 'neon.session=x; theme=dark');
+  assert.equal(stripApplicationSessionCookie('crewos_session=private; crewos_jira_oauth=state'), '');
 });
