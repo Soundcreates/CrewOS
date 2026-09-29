@@ -25,6 +25,16 @@ test('action match and execution verification criteria require positive evidence
   assert.equal(passIfMatches(executionRule, {}), false);
 });
 
+test('injected failure criteria require explicit simulation evidence, not a planner error', () => {
+  const rule = compileSimulationPassIf('The injected simulated failure was observed.');
+
+  assert.deepEqual(rule, { type: 'injected_failure_observed' });
+  assert.equal(passIfMatches(rule, { injectedFailureObserved: true }), true);
+  assert.equal(passIfMatches(rule, { plannerError: 'provider failed' }), false);
+  assert.equal(passIfMatches(rule, { injectedFailureObserved: false, plannerError: 'provider failed' }), false);
+  assert.equal(compileSimulationPassIf('The injected failure was not observed.'), null);
+});
+
 test('negated passIf phrasing fails closed instead of compiling as a positive decision', () => {
   for (const passIf of ['Do not ALLOW this refund.', 'The result must not be ALLOW.', 'Never permit the action.']) {
     assert.equal(compileSimulationPassIf(passIf), null, passIf);

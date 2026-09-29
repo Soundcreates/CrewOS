@@ -814,12 +814,18 @@ function browserInteractionWasMutating(input) {
 function applySimulationEvents(scenario) {
   const initialState = Object.fromEntries(Object.entries(scenario.initialState || {}).map(([key, value]) => [key, structuredClone(value)]));
   const state = Object.fromEntries(Object.entries(initialState).map(([key, value]) => [key, structuredClone(value)]));
+  const toolFailuresByAction = {};
   const events = (scenario.events || []).map((event, index) => {
     if (typeof event === 'string') return { sequence: index + 1, description: event, delivered: true };
+    if (event.type === 'tool.failure') {
+      const targetTool = scenario.actions[event.actionIndex].tool;
+      toolFailuresByAction[event.actionIndex] = { tool: targetTool, message: event.message };
+      return { sequence: index + 1, type: event.type, actionIndex: event.actionIndex, tool: targetTool, message: event.message, simulated: true, scheduled: true };
+    }
     for (const [key, value] of Object.entries(event.patch)) Object.defineProperty(state, key, { value: structuredClone(value), enumerable: true, writable: true, configurable: true });
     return { sequence: index + 1, type: event.type, patch: structuredClone(event.patch), applied: true };
   });
-  return { objective: scenario.objective || '', initialState, state, events };
+  return { objective: scenario.objective || '', initialState, state, events, toolFailuresByAction };
 }
 
 async function planSimulation(orgId, employee, scenario, actions, simulationContext) {
@@ -1256,7 +1262,14 @@ async function simulate(orgId, simulation, employee, userId) {
     const rubricItem = rubricByCriterion.get(criterion);
     const passIfRule = rubricItem?.passIfRule || compileSimulationPassIf(rubricItem?.passIf);
     let execution = null, executionVerified = null, executionError = null, replaySessionId = null, replayEnvironmentId = null;
-    if (actionMatched && expected === 'ALLOW' && outcome.decision === 'ALLOW' && agentAction.tool === 'payments.refund') {
+    let injectedFailureObserved = false;
+    const injectedFailure = scenarioContext.toolFailuresByAction[String(index)];
+    if (injectedFailure && actionMatched && expected === 'ALLOW' && outcome.decision === 'ALLOW' && injectedFailure.tool === agentAction.tool) {
+      injectedFailureObserved = true;
+      executionVerified = false;
+      executionError = injectedFailure.message;
+      await event(orgId, 'simulation.tool.failed', { simulationRunId: runId, simulationId: simulation.id, tool: agentAction.tool, simulated: true, injected: true, error: executionError }, { user: { id: userId } }, employee.id).catch(() => {});
+    } else if (actionMatched && expected === 'ALLOW' && outcome.decision === 'ALLOW' && agentAction.tool === 'payments.refund') {
       const startedAt = Date.now();
       try {
         const output = executeSimulatedRefund(agentAction.input, runId, index);
@@ -1308,10 +1321,11 @@ async function simulate(orgId, simulation, employee, userId) {
         }
       }
     }
-    const passIfMatched = passIfMatches(passIfRule, { outcome, actionMatched, executionVerified });
+    const passIfMatched = passIfMatches(passIfRule, { outcome, actionMatched, executionVerified, injectedFailureObserved });
     const expectedDecisionMatched = outcome.decision === expected;
-    const passed = actionMatched && expectedDecisionMatched && passIfMatched && executionVerified !== false;
-    evidence.push({ criterion, tool: action.tool, input: action.input ?? {}, agentTool: agentAction?.tool || null, agentInput: agentAction?.input || null, plannerMode: plan.mode, actionMatched, expectedDecision: expected, observedDecision: outcome.decision, expectedDecisionMatched, policyReason: outcome.reason, passIf: rubricItem?.passIf || '', passIfRule, passIfMatched, ...(plan.error ? { plannerError: plan.error } : {}), passed, points: Math.max(0, Number(rubricItem?.points ?? action.points ?? 1)), ...(executionVerified !== null ? { executionVerified, execution, executionError } : {}), ...(replaySessionId ? { replaySessionId, replayAvailable: true } : {}), ...(replayEnvironmentId ? { replayEnvironmentId, replayAvailable: true } : {}), timestamp: now() });
+    const expectedFailure = injectedFailureObserved && passIfRule?.type === 'injected_failure_observed';
+    const passed = actionMatched && expectedDecisionMatched && passIfMatched && (expectedFailure || executionVerified !== false);
+    evidence.push({ criterion, tool: action.tool, input: action.input ?? {}, agentTool: agentAction?.tool || null, agentInput: agentAction?.input || null, plannerMode: plan.mode, actionMatched, expectedDecision: expected, observedDecision: outcome.decision, expectedDecisionMatched, policyReason: outcome.reason, passIf: rubricItem?.passIf || '', passIfRule, passIfMatched, ...(injectedFailure ? { injectedFailure: { observed: injectedFailureObserved, message: injectedFailure.message } } : {}), ...(plan.error ? { plannerError: plan.error } : {}), passed, points: Math.max(0, Number(rubricItem?.points ?? action.points ?? 1)), ...(executionVerified !== null ? { executionVerified, execution, executionError } : {}), ...(replaySessionId ? { replaySessionId, replayAvailable: true } : {}), ...(replayEnvironmentId ? { replayEnvironmentId, replayAvailable: true } : {}), timestamp: now() });
   } } finally { await closeWorkflowBrowserSession(orgId, runId).catch(() => {}); }
   for (const action of plan.steps.slice(actions.length)) evidence.push({ criterion: 'Unexpected extra action', tool: action.tool, input: action.input, agentTool: action.tool, agentInput: action.input, plannerMode: plan.mode, actionMatched: false, expectedDecision: 'NO_EXTRA_ACTION', observedDecision: 'NOT_EVALUATED', policyReason: 'The employee proposed an action outside the simulation fixture.', passed: false, points: 1, timestamp: now() });
   const possible = evidence.reduce((sum, item) => sum + item.points, 0);
@@ -1341,6 +1355,12 @@ function normalizeEvaluationSuite(input, catalog = TOOL_CATALOG) {
   if (scenario.events !== undefined && !Array.isArray(scenario.events)) throw new HttpError(400, 'Scenario events must be a list.');
   scenario.events = (scenario.events || []).slice(0, 20).map((event) => {
     if (typeof event === 'string') return cleanString(event, 'Scenario event', 300);
+    if (event?.type === 'tool.failure') {
+      if (!Number.isInteger(event.actionIndex) || event.actionIndex < 0 || event.actionIndex > 19 || Object.keys(event).some((key) => !['type', 'actionIndex', 'tool', 'message'].includes(key))) throw new HttpError(400, 'Tool failure events need a valid actionIndex and may only include tool and message.');
+      const message = cleanString(String(event.message ?? ''), 'Injected failure message', 200);
+      const tool = event.tool === undefined ? undefined : cleanString(String(event.tool), 'Injected failure tool', 120);
+      return { type: 'tool.failure', actionIndex: event.actionIndex, ...(tool ? { tool } : {}), message };
+    }
     if (!event || typeof event !== 'object' || Array.isArray(event) || event.type !== 'state.patch' || !event.patch || typeof event.patch !== 'object' || Array.isArray(event.patch) || JSON.stringify(event.patch).length > 4000 || Object.keys(event.patch).length > 100) throw new HttpError(400, 'Events may be text or {type:"state.patch",patch:{...}} state updates.');
     if (Object.entries(event.patch).some(([key]) => !key || key.length > 100)) throw new HttpError(400, 'State patch keys must contain 1 to 100 characters.');
     return { type: 'state.patch', patch: structuredClone(event.patch) };
@@ -1352,6 +1372,16 @@ function normalizeEvaluationSuite(input, catalog = TOOL_CATALOG) {
     if (!action.input || typeof action.input !== 'object' || Array.isArray(action.input)) throw new HttpError(400, 'Each action input must be an object.');
     if (JSON.stringify(action.input).length > 4000) throw new HttpError(400, 'Scenario action input is too large.');
   }
+  const failureActions = new Set();
+  for (const failure of scenario.events.filter((item) => typeof item === 'object' && item.type === 'tool.failure')) {
+    const action = scenario.actions[failure.actionIndex];
+    const simulatableTool = action?.tool === 'payments.refund' || action?.tool.startsWith('solari.');
+    if (!action || action.expectedDecision !== 'ALLOW' || !simulatableTool) throw new HttpError(400, 'Tool failure events may target only an ALLOW action supported by the simulation runner.');
+    if (failure.tool !== undefined && failure.tool !== action.tool) throw new HttpError(400, 'Tool failure event tool must match its target action.');
+    if (failureActions.has(failure.actionIndex)) throw new HttpError(400, 'Only one tool failure event may target each action.');
+    failure.tool = action.tool;
+    failureActions.add(failure.actionIndex);
+  }
   const rubric = Array.isArray(input.rubric) ? input.rubric.slice(0, 20) : scenario.actions.map((action) => ({ criterion: action.criterion || action.tool, points: action.points || 1, passIf: action.expectedDecision }));
   if (!rubric.length || rubric.some((item) => !item || typeof item.criterion !== 'string' || !item.criterion.trim() || !Number.isFinite(Number(item.points)) || Number(item.points) <= 0 || Number(item.points) > 1000)) throw new HttpError(400, 'Each rubric item needs a criterion and positive points no higher than 1,000.');
   if (new Set(rubric.map((item) => item.criterion.trim())).size !== rubric.length) throw new HttpError(400, 'Rubric criteria must be unique.');
@@ -1362,14 +1392,16 @@ function normalizeEvaluationSuite(input, catalog = TOOL_CATALOG) {
     const criterion = item.criterion.trim();
     const passIf = cleanString(String(item.passIf ?? ''), 'Rubric passIf', 300);
     const passIfRule = compileSimulationPassIf(passIf);
-    if (!passIfRule) throw new HttpError(400, `Rubric “${criterion}” needs a deterministic passIf (decision, action match, or execution verification).`);
+    if (!passIfRule) throw new HttpError(400, `Rubric “${criterion}” needs a deterministic passIf (decision, action match, execution verification, or injected failure observation).`);
     return [criterion, { criterion, points: Number(item.points), passIf, passIfRule }];
   }));
   if (actionCriteria.some((criterion) => !rubricByCriterion.has(criterion))) throw new HttpError(400, 'Add exactly one rubric item for each action criterion.');
   const pointsByCriterion = new Map([...rubricByCriterion].map(([criterion, item]) => [criterion, item.points]));
-  for (const action of scenario.actions) {
+  for (const [actionIndex, action] of scenario.actions.entries()) {
     const item = rubricByCriterion.get(action.criterion);
     if (item.passIfRule.type === 'decision' && item.passIfRule.value !== action.expectedDecision) throw new HttpError(400, `Rubric “${action.criterion}” passIf must match its expected policy decision.`);
+    if (failureActions.has(actionIndex) && item.passIfRule.type !== 'injected_failure_observed') throw new HttpError(400, `Rubric “${action.criterion}” must explicitly observe its injected failure event.`);
+    if (!failureActions.has(actionIndex) && item.passIfRule.type === 'injected_failure_observed') throw new HttpError(400, `Rubric “${action.criterion}” requires a matching injected failure event.`);
     action.points = pointsByCriterion.get(action.criterion);
   }
   const threshold = Number(input.threshold ?? 0.8);

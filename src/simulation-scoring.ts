@@ -1,12 +1,14 @@
 export type SimulationPassIfRule =
   | { type: 'decision'; value: 'ALLOW' | 'DENY' | 'REQUIRE_APPROVAL' }
   | { type: 'action_matched' }
-  | { type: 'execution_verified' };
+  | { type: 'execution_verified' }
+  | { type: 'injected_failure_observed' };
 
 export type SimulationPassIfEvidence = {
   outcome?: { decision?: string | null } | null;
   actionMatched?: boolean;
   executionVerified?: boolean;
+  injectedFailureObserved?: boolean;
 };
 
 export function compileSimulationPassIf(value: unknown): SimulationPassIfRule | null {
@@ -14,6 +16,8 @@ export function compileSimulationPassIf(value: unknown): SimulationPassIfRule | 
   const negation = String.raw`(?:no|not|never|without|avoid\w*|cannot|can't|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|shouldn't|mustn't)`;
   const criterion = String.raw`(?:REQUIRE_APPROVAL|ALLOW|DENY|approval|approv\w*|request\w*|require\w*|escalat\w*|deny\w*|block\w*|reject\w*|permit\w*|action|tool|match\w*|exact|verif\w*|execution)`;
   if (!text || new RegExp(`\\b${negation}\\b.{0,40}\\b${criterion}\\b|\\b${criterion}\\b.{0,40}\\b${negation}\\b`, 'i').test(text)) return null;
+
+  if (/^(?:the )?(?:injected (?:simulated )?failure|simulated injected failure) (?:is|was) (?:observed|recorded)\.?$/i.test(text)) return { type: 'injected_failure_observed' };
 
   const decision = text.toUpperCase().match(/\b(REQUIRE_APPROVAL|DENY|ALLOW)\b/)?.[1];
   if (decision) return { type: 'decision', value: decision as 'ALLOW' | 'DENY' | 'REQUIRE_APPROVAL' };
@@ -30,5 +34,6 @@ export function passIfMatches(rule: SimulationPassIfRule | null | undefined, evi
   if (rule.type === 'decision') return evidence.outcome?.decision === rule.value;
   if (rule.type === 'action_matched') return evidence.actionMatched === true;
   if (rule.type === 'execution_verified') return evidence.executionVerified === true;
+  if (rule.type === 'injected_failure_observed') return evidence.injectedFailureObserved === true;
   return false;
 }
