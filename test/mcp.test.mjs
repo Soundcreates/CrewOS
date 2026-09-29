@@ -1,6 +1,60 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { callMcpTool, createPinnedMcpLookup, dispatchMcpTool, updateMcpTask, validateMcpArguments, validateMcpEndpoint, verifyMcpToolResult } from '../lib/mcp.mjs';
+
+const testDirectory = mkdtempSync(join(tmpdir(), 'crewos-mcp-'));
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'MCP_VERIFIER_MODULE'];
+const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+for (const key of envKeys) delete process.env[key];
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = '';
+process.env.DATABASE_FILE = join(testDirectory, 'mcp.sqlite');
+process.env.NEON_AUTH_BASE_URL = '';
+process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
+
+const { handleHttpRequest, handleMcp } = await import('../server.mjs');
+const { closeDatabase, get: getDb, run: runDb } = await import('../lib/db.mjs');
+
+after(async () => {
+  await closeDatabase();
+  rmSync(testDirectory, { recursive: true, force: true });
+  for (const key of envKeys) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
+});
+
+function mockResponse() {
+  const headers = new Map();
+  return {
+    headersSent: false,
+    statusCode: 0,
+    body: '',
+    setHeader(name, value) { headers.set(String(name).toLowerCase(), value); },
+    getHeader(name) { return headers.get(String(name).toLowerCase()); },
+    writeHead(status, values = {}) { this.statusCode = status; for (const [name, value] of Object.entries(values)) this.setHeader(name, value); this.headersSent = true; },
+    end(body = '') { this.body = String(body); this.headersSent = true; },
+    json() { return this.body ? JSON.parse(this.body) : null; },
+  };
+}
+
+async function signup() {
+  const body = Buffer.from(JSON.stringify({ name: 'MCP Test Manager', email: 'mcp-manager@example.test', password: 'manager-password-123', organization: 'MCP Tasks Test' }));
+  const req = Readable.from([body]);
+  req.method = 'POST';
+  req.url = '/api/auth/signup';
+  req.headers = { host: '127.0.0.1:4173', origin: process.env.APP_ORIGIN, 'content-type': 'application/json', 'content-length': String(body.length) };
+  req.socket = { encrypted: false, remoteAddress: '127.0.0.1' };
+  const res = mockResponse();
+  await handleHttpRequest(req, res);
+  assert.equal(res.statusCode, 201, res.body);
+  const cookie = res.getHeader?.('set-cookie');
+  return { ...res.json(), cookie };
+}
 
 test('MCP gateway validates nested tool arguments and schema constraints', () => {
   const schema = {
@@ -101,4 +155,55 @@ test('MCP HTTPS lookup uses only the addresses that passed the public-IP check',
     resolve();
   }));
   assert.throws(() => createPinnedMcpLookup([{ address: '127.0.0.1' }]), /public IP addresses/);
+});
+
+test('inbound MCP tasks/update forwards external input before resuming its workflow', async () => {
+  const account = await signup();
+  const { user, organization } = account;
+  const context = { user, org: organization };
+  const employeeId = 'emp_mcp_tasks_test';
+  const connectionId = 'mcp_tasks_test';
+  const workflowId = 'task_local_mcp_test';
+  const timestamp = new Date().toISOString();
+  const tool = { name: 'lookup_record', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, readOnly: true };
+  const externalInputRequests = { customer_reference: { description: 'Provide the customer reference.' } };
+  const inputResponses = { customer_reference: { reference: 'CASE-481' } };
+
+  await runDb('INSERT INTO employees(id,org_id,name,title,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?)', employeeId, organization.id, 'MCP Workflow Employee', 'Records Analyst', 'active', timestamp, timestamp);
+  await runDb('INSERT INTO mcp_connections(id,org_id,name,endpoint,token_ciphertext,tools,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)', connectionId, organization.id, 'Test MCP', 'https://mcp.example.test/mcp', null, JSON.stringify([tool]), 'connected', user.id, timestamp, timestamp);
+  await runDb('INSERT INTO workflows(id,org_id,employee_id,created_by,goal,status,plan,step_index,input_requests,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', workflowId, organization.id, employeeId, user.id, 'Look up the record', 'input_required', JSON.stringify([{ tool: `mcp.${connectionId}.${tool.name}`, input: { accountId: 'acct-1' }, expectation: 'Confirm the matching record.' }]), 0, JSON.stringify({ 'mcp-0': { method: 'mcp.tasks/update', params: { taskId: 'task_upstream_test', inputRequests: externalInputRequests } } }), timestamp, timestamp);
+  await runDb('INSERT INTO tool_runs(id,org_id,workflow_id,step_index,tool,input,output,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)', 'run_mcp_tasks_test', organization.id, workflowId, 0, `mcp.${connectionId}.${tool.name}`, JSON.stringify({ accountId: 'acct-1' }), JSON.stringify({ mcpTask: { taskId: 'task_upstream_test', sessionId: 'session_test', protocolVersion: '2026-07-28', status: 'input_required', pollIntervalMs: 1500, inputRequests: externalInputRequests } }), 'started', timestamp);
+
+  const forwarded = [];
+  const runUpdate = async (...args) => {
+    forwarded.push(args);
+  };
+  const headers = { 'mcp-method': 'tasks/update', 'mcp-name': workflowId };
+  const body = (responses) => ({
+    jsonrpc: '2.0', id: 7, method: 'tasks/update',
+    params: { taskId: workflowId, inputResponses: responses, _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } } },
+  });
+  const invalidResponse = mockResponse();
+  await handleMcp(body({ unexpected: { value: 'no' } }), context, organization, invalidResponse, headers, runUpdate, () => {});
+  assert.equal(invalidResponse.json().error.code, -32602);
+  assert.equal(forwarded.length, 0);
+
+  const response = mockResponse();
+  await handleMcp(body(inputResponses), context, organization, response, headers, runUpdate, () => {});
+  assert.deepEqual(response.json().result, { resultType: 'complete' });
+  assert.deepEqual(forwarded.map((args) => args[3]), [inputResponses]);
+
+  const workflow = await getDb('SELECT status,input_requests,input_responses FROM workflows WHERE id=?', workflowId);
+  const toolRun = await getDb('SELECT status,output FROM tool_runs WHERE workflow_id=? AND step_index=0', workflowId);
+  assert.equal(workflow.status, 'queued');
+  assert.deepEqual(JSON.parse(workflow.input_requests), {});
+  assert.deepEqual(JSON.parse(workflow.input_responses)['mcp-0'], {
+    approved: true, reviewedBy: user.id, reviewedAt: JSON.parse(workflow.input_responses)['mcp-0'].reviewedAt,
+    responseKeys: ['customer_reference'],
+  });
+  assert.equal(toolRun.status, 'retry_wait');
+  const taskState = JSON.parse(toolRun.output).mcpTask;
+  assert.equal(taskState.taskId, 'task_upstream_test');
+  assert.equal(taskState.status, 'working');
+  assert.equal(Object.hasOwn(taskState, 'inputRequests'), false);
 });

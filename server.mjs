@@ -3010,7 +3010,7 @@ function unwrapMcpResponse(value) {
   if (value?.action === 'decline' || value?.action === 'cancel') return { approved: false, note: String(value.content?.note || '') };
   return null;
 }
-async function handleMcp(body, context, org, res, headers = {}) {
+export async function handleMcp(body, context, org, res, headers = {}, updateExternalTask = updateMcpTask, scheduleWorkflow = queueWorkflow) {
   if (!Object.hasOwn(body, 'id')) {
     const method = String(body.method || '');
     await event(org.id, 'mcp.request', { direction: 'inbound', method, notification: true }, context);
@@ -3093,18 +3093,48 @@ async function handleMcp(body, context, org, res, headers = {}) {
     const requests = parseJson(workflow.input_requests, {});
     const responses = parseJson(workflow.input_responses, {});
     const incoming = params.inputResponses && typeof params.inputResponses === 'object' ? params.inputResponses : {};
+    const requestKey = Object.keys(requests)[0];
+    if (requests[requestKey]?.method === 'mcp.tasks/update') {
+      const allowedKeys = Object.keys(requests[requestKey].params?.inputRequests || {});
+      if (!allowedKeys.length || !params.inputResponses || typeof params.inputResponses !== 'object' || Array.isArray(params.inputResponses) || JSON.stringify(params.inputResponses).length > 30000 || allowedKeys.some((key) => !Object.hasOwn(params.inputResponses, key)) || Object.keys(params.inputResponses).some((key) => !allowedKeys.includes(key)) || Object.values(params.inputResponses).some((value) => !value || typeof value !== 'object' || Array.isArray(value))) return rpcError(-32602, 'Provide one JSON object response for each external MCP input request.');
+      const step = parseJson(workflow.plan, [])[Number(workflow.step_index)];
+      if (!step?.tool?.startsWith('mcp.')) return rpcError(-32602, 'External MCP task no longer matches the workflow step.');
+      const toolRun = await get('SELECT output FROM tool_runs WHERE workflow_id=? AND step_index=?', workflow.id, workflow.step_index);
+      const taskState = parseJson(toolRun?.output, {})?.mcpTask;
+      if (!taskState?.taskId) return rpcError(-32602, 'External MCP task state is missing.');
+      const { connection, tool: remoteTool } = await mcpToolDetails(org.id, step.tool);
+      const token = connection.token_ciphertext ? decryptSecret(connection.token_ciphertext) : null;
+      const verifierContext = {
+        orgId: org.id,
+        connection: { id: connection.id, name: connection.name, endpoint: connection.endpoint },
+        tool: { name: remoteTool.name, inputSchema: remoteTool.inputSchema, readOnly: remoteTool.readOnly === true },
+        input: step.input,
+        goal: workflow.goal,
+        expectation: step.expectation || '',
+      };
+      try { await updateExternalTask(connection.endpoint, token, taskState, params.inputResponses, mcpProtocolAudit(org.id, connection, context, workflow.employee_id, workflow.id), mcpPostconditionVerifier, verifierContext); }
+      catch (error) { return rpcError(-32002, `Could not submit external MCP input: ${String(error.message || 'server request failed').slice(0, 300)}`); }
+      const resumedTask = { ...taskState, status: 'working' };
+      delete resumedTask.inputRequests;
+      const retryAt = new Date(Date.now() + Math.max(1000, Math.min(30_000, Number(taskState.pollIntervalMs) || 1500))).toISOString();
+      await run("UPDATE tool_runs SET status='retry_wait',retry_at=?,output=? WHERE workflow_id=? AND step_index=?", retryAt, JSON.stringify({ mcpTask: resumedTask }), workflow.id, workflow.step_index);
+      responses[requestKey] = { approved: true, reviewedBy: context.user.id, reviewedAt: now(), responseKeys: allowedKeys };
+      await updateWorkflow(workflow.id, org.id, { input_responses: responses, input_requests: {}, status: 'queued', error: null, updated_at: now() });
+      await event(org.id, 'mcp.task.input_submitted', { tool: step.tool, taskIdHash: sha(taskState.taskId), responseKeys: allowedKeys }, context, workflow.employee_id, workflow.id);
+      scheduleWorkflow(org.id, workflow.id);
+      return rpc({ resultType: 'complete' });
+    }
     for (const [key, raw] of Object.entries(incoming)) {
       if (!Object.hasOwn(requests, key)) return rpcError(-32602, `Unknown input request: ${key}`);
       const normalized = unwrapMcpResponse(raw);
       if (!normalized) return rpcError(-32602, `Input response ${key} must include an approval decision.`);
       responses[key] = { ...normalized, reviewedBy: context.user.id, reviewedAt: now() };
     }
-    const requestKey = Object.keys(requests)[0];
     if (!responses[requestKey]) return rpcError(-32602, `Input response ${requestKey} is required.`);
     const approved = responses[requestKey].approved;
     (await updateWorkflow(workflow.id, org.id, { input_responses: responses, input_requests: {}, status: approved ? 'queued' : 'failed', error: approved ? null : 'A manager rejected this action.', updated_at: now(), finished_at: approved ? null : now() }));
     (await event(org.id, approved ? 'approval.granted' : 'approval.rejected', { requestKey, source: 'mcp.tasks/update' }, context, workflow.employee_id, workflow.id));
-    if (approved) queueWorkflow(org.id, workflow.id);
+    if (approved) scheduleWorkflow(org.id, workflow.id);
     return rpc({ resultType: 'complete' });
   }
   if (method === 'tasks/cancel') {
