@@ -86,7 +86,7 @@ function conditionMatches(condition: unknown, args: Record<string, unknown>): bo
     const operators = Object.keys(rule);
     if (!operators.length || operators.some((operator) => !['gt', 'gte', 'lt', 'lte', 'equals', 'in'].includes(operator))) return true;
     const numericRules = [rule.gt, rule.gte, rule.lt, rule.lte].filter((item) => item !== undefined);
-    if (numericRules.some((item) => typeof item !== 'number' || !Number.isFinite(item)) || numericRules.length && !Number.isFinite(Number(value))) return true;
+    if (numericRules.some((item) => typeof item !== 'number' || !Number.isFinite(item)) || numericRules.length && (typeof value !== 'number' || !Number.isFinite(value))) return true;
     if (rule.gt !== undefined && !(Number(value) > Number(rule.gt))) return false;
     if (rule.gte !== undefined && !(Number(value) >= Number(rule.gte))) return false;
     if (rule.lt !== undefined && !(Number(value) < Number(rule.lt))) return false;
@@ -94,7 +94,7 @@ function conditionMatches(condition: unknown, args: Record<string, unknown>): bo
     if (rule.equals !== undefined && rule.equals !== null && !['string', 'number', 'boolean'].includes(typeof rule.equals)) return true;
     if (rule?.equals !== undefined && value !== rule.equals) return false;
     if (rule.in !== undefined) {
-      if (!Array.isArray(rule.in) || rule.in.some((item) => item !== null && !['string', 'boolean'].includes(typeof item) && !(typeof item === 'number' && Number.isFinite(item)))) return true;
+      if (!Array.isArray(rule.in) || !rule.in.length || rule.in.length > 50 || rule.in.some((item) => item !== null && !['string', 'boolean'].includes(typeof item) && !(typeof item === 'number' && Number.isFinite(item)))) return true;
       if (!rule.in.includes(value)) return false;
     }
   }
@@ -152,7 +152,7 @@ export async function savePolicy(
   const name = String(input.name ?? '').trim();
   const validRule = catalog.some((entry) => entry.key === tool);
   if (!validRule || !name || !['ALLOW', 'REQUIRE_APPROVAL', 'DENY'].includes(effect)) throw new PolicyValidationError('Choose a catalog tool, a rule name, and ALLOW, REQUIRE_APPROVAL, or DENY.');
-  const condition = input.condition ?? {};
+  const condition = input.condition === undefined ? {} : input.condition;
   validateCondition(condition);
   if (JSON.stringify(condition).length > 2000) throw new PolicyValidationError('Condition is too large.');
   const policyId = id('pol');
