@@ -2451,6 +2451,24 @@ async function handleRequest(req, res) {
     const actions = (await all('SELECT a.*,w.status AS workflow_status,e.state AS employee_state FROM action_items a LEFT JOIN workflows w ON w.id=a.workflow_id LEFT JOIN employees e ON e.id=a.employee_id WHERE a.org_id=? AND a.meeting_id=? ORDER BY a.created_at', org.id, meeting.id));
     return sendJson(res, 200, { ...meeting, agenda: parseJson(meeting.agenda, []), participantIds: parseJson(meeting.participant_ids, []), decisions: parseJson(meeting.decisions, []), briefs, messages, actionItems: actions });
   }
+  const meetingActions = pathMatch(path, /^\/api\/meetings\/([^/]+)\/actions$/);
+  if (meetingActions && method === 'POST') {
+    requireRole(context, 'manager');
+    const meeting = await get('SELECT id,status FROM meetings WHERE id=? AND org_id=?', meetingActions[0], org.id);
+    if (!meeting) throw new HttpError(404, 'Meeting not found.');
+    if (meeting.status !== 'completed') throw new HttpError(409, 'Complete the meeting before adding follow-up actions.');
+    const title = cleanString(body.title, 'Action title', 300);
+    let employeeId = body.employeeId ? cleanString(body.employeeId, 'Employee', 120) : null;
+    if (employeeId) {
+      const employee = await getEmployee(org.id, employeeId);
+      if (!isActiveMeetingAssignee(employee)) throw new HttpError(409, 'Choose a deployed employee with an EmployeeSpec for follow-up work.');
+      employeeId = employee.id;
+    }
+    const actionId = id('action'), createdAt = now();
+    await run('INSERT INTO action_items(id,org_id,meeting_id,employee_id,workflow_id,title,status,created_at) VALUES(?,?,?,?,?,?,?,?)', actionId, org.id, meeting.id, employeeId, null, title, 'open', createdAt);
+    await event(org.id, 'meeting.action.created', { meetingId: meeting.id, actionId, employeeId }, context, employeeId);
+    return sendJson(res, 201, { id: actionId, meeting_id: meeting.id, employee_id: employeeId, title, status: 'open', created_at: createdAt });
+  }
   const prepareMeeting = pathMatch(path, /^\/api\/meetings\/([^/]+)\/prepare$/);
   if (prepareMeeting && method === 'POST') {
     requireRole(context, 'manager');

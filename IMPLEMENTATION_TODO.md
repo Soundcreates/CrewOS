@@ -93,6 +93,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Store failed workflow outcomes and attempted tool/status summaries as episodic memories; validate failure source against the org-scoped failed workflow and recorded reason.
 - [x] Give the independent evaluator a separate bounded memory reference slice; memories can clarify terminology but cannot serve as proof.
 - [x] Let managers reassign unstarted meeting actions from inactive employees to a deployed employee before creating follow-up workflows.
+- [x] Let managers add an explicit follow-up action to a completed meeting when the generated discussion has no action items; assign only active employees with an EmployeeSpec.
 - [x] Document the recorded Solari desktop command demo and the provider limit on headless sandbox playback.
 - [x] Allow simulations to include currently connected external MCP tools for policy-only scoring; simulation runs do not invoke external MCP side effects.
 - [x] Retrieve provider-billed Solari session usage through the official usage endpoint and surface its response to workspace managers; no configured key is available for live validation.
