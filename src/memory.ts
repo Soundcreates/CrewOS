@@ -1,5 +1,6 @@
 import { embed } from '../lib/ai.mjs';
 import { all, get, id, now, run, transaction } from '../lib/db.mjs';
+import { buildMeetingMemoryBody } from '../lib/meetings.mjs';
 
 type UsageRecorder = (usage: {
   model: string;
@@ -111,7 +112,7 @@ async function upsertVectors(index: VectorIndex, orgId: string, vectors: Array<{
   return pineconeRequest(index, '/vectors/upsert', { namespace: orgId, vectors });
 }
 
-async function validateKnownSource(orgId: string, source: string, body: string, title: string): Promise<void> {
+async function validateKnownSource(orgId: string, source: string, body: string, title: string, kind: string): Promise<void> {
   if (source.startsWith('document:')) {
     const match = /^document:([^:]+):/.exec(source);
     const document = match && await get<{ extracted_text: string }>('SELECT extracted_text FROM documents WHERE id=? AND org_id=?', match[1], orgId);
@@ -123,7 +124,7 @@ async function validateKnownSource(orgId: string, source: string, body: string, 
     const attemptedRows = workflow && await all<{ tool: string; status: string }>('SELECT tool,status FROM tool_runs WHERE org_id=? AND workflow_id=? ORDER BY created_at,id', orgId, match![1]);
     const attempted = (attemptedRows || []).map((step) => `${step.tool} (${step.status})`).join('; ').slice(0, 1500);
     const expected = `Failed task: ${workflow?.goal || ''}\nOutcome: failed.\nReason: ${reason}${attempted ? `\nAttempted actions: ${attempted}` : ''}`.slice(0, 6000);
-    if (!workflow || workflow.status !== 'failed' || !reason || title !== workflow.goal.slice(0, 160) || body !== expected) {
+    if (!workflow || workflow.status !== 'failed' || !reason || kind !== 'episodic' || title !== workflow.goal.slice(0, 160) || body !== expected) {
       throw new Error('Failure memory requires a failed workflow with its recorded reason.');
     }
   } else if (source.startsWith('workflow:')) {
@@ -136,11 +137,23 @@ async function validateKnownSource(orgId: string, source: string, body: string, 
     const evidence = Array.isArray(result?.steps) ? JSON.stringify(result.steps).slice(0, 5000) : '';
     const details = `${evaluation ? `Independent score: ${evaluation.score}. ${evaluation.summary}\n` : ''}Evidence: ${evidence}`;
     const expected = `Completed task: ${workflow?.goal || ''}\nOutcome: verified.\n${details}`.slice(0, 6000);
-    if (!workflow || workflow.status !== 'completed' || result?.verified !== true || !Array.isArray(result.steps) || title !== workflow.goal.slice(0, 160) || body !== expected) throw new Error('Workflow memory requires the completed task outcome and its recorded evidence.');
+    if (!workflow || workflow.status !== 'completed' || result?.verified !== true || !Array.isArray(result.steps) || kind !== 'episodic' || title !== workflow.goal.slice(0, 160) || body !== expected) throw new Error('Workflow memory requires the completed task outcome and its recorded evidence.');
   } else if (source.startsWith('meeting:')) {
     const match = /^meeting:([^:]+)$/.exec(source);
-    const meeting = match && await get<{ status: string }>('SELECT status FROM meetings WHERE id=? AND org_id=?', match[1], orgId);
-    if (!meeting || meeting.status !== 'completed') throw new Error('Meeting memory requires a completed meeting in this organization.');
+    const meeting = match && await get<{ status: string; title: string; agenda: string; decisions: string }>('SELECT status,title,agenda,decisions FROM meetings WHERE id=? AND org_id=?', match[1], orgId);
+    const decisionData = meeting ? JSON.parse(meeting.decisions || '{}') : {};
+    const messages = match && await all<{ body: string; kind: string; from_name: string; to_name: string }>(`SELECT m.body,m.kind,f.name AS from_name,t.name AS to_name FROM agent_messages m
+      LEFT JOIN employees f ON f.id=m.from_employee_id AND f.org_id=m.org_id
+      LEFT JOIN employees t ON t.id=m.to_employee_id AND t.org_id=m.org_id
+      WHERE m.org_id=? AND m.meeting_id=?`, orgId, match[1]);
+    const expected = meeting && buildMeetingMemoryBody({
+      agenda: JSON.parse(meeting.agenda || '[]'),
+      positions: decisionData.positions || [],
+      decisions: decisionData.decisions || [],
+      actions: decisionData.actions || [],
+      messages: messages || [],
+    });
+    if (!meeting || meeting.status !== 'completed' || kind !== 'meeting' || title !== `Meeting: ${meeting.title}` || body !== expected) throw new Error('Meeting memory must match the recorded agenda, decisions, actions, and transcript.');
   }
 }
 
@@ -166,7 +179,7 @@ export async function storeMemory({ orgId, employeeId = null, kind = 'episodic',
   const memory = { id: memoryId, orgId, employeeId, kind, title: String(title).trim().slice(0, 200), body: normalizedBody, source: String(source).trim().slice(0, 500), confidence: Math.max(0, Math.min(1, Number(confidence) || 0)), createdAt: timestamp };
   const index = vectorIndex();
   await transaction(async () => {
-    await validateKnownSource(orgId, memory.source, normalizedBody, memory.title);
+    await validateKnownSource(orgId, memory.source, normalizedBody, memory.title, kind);
     await run('INSERT INTO memories(id,org_id,employee_id,kind,title,body,source,confidence,embedding,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', memoryId, orgId, employeeId, kind, memory.title, normalizedBody, memory.source, memory.confidence, embedding && !index ? JSON.stringify(embedding) : null, timestamp);
   });
   if (embedding && index) {

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { buildMeetingMemoryBody } from '../lib/meetings.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'solari-policy-test-'));
 process.env.DATABASE_FILE = join(directory, 'test.sqlite');
@@ -162,4 +163,16 @@ test('failure memories require a failed workflow and its recorded reason', async
   const success = await storeMemory({ orgId, title: goal, body: successBody, source: `workflow:${workflowId}` });
   assert.equal(success.source, `workflow:${workflowId}`);
   await assert.rejects(storeMemory({ orgId, title: goal, body: `${successBody}\nFabricated: refund approved`, source: `workflow:${workflowId}` }), /recorded evidence/);
+
+  const meetingId = 'meeting_memory';
+  const agenda = ['Review refund outcomes'];
+  const positions = [{ agendaItem: agenda[0], employeeId, position: 'Keep refunds above $500 in manager review.', evidenceIds: [] }];
+  const decisions = ['Manager approval remains required above $500.'];
+  const actions = [{ employeeId, title: 'Update the refund checklist.' }];
+  await database.run('INSERT INTO meetings(id,org_id,title,agenda,participant_ids,status,decisions,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)', meetingId, orgId, 'Refund memory meeting', JSON.stringify(agenda), JSON.stringify([employeeId]), 'completed', JSON.stringify({ positions, decisions, actions }), userId, database.now(), database.now());
+  const meetingBody = buildMeetingMemoryBody({ agenda, positions, decisions, actions });
+  const meetingMemory = await storeMemory({ orgId, kind: 'meeting', title: 'Meeting: Refund memory meeting', body: meetingBody, source: `meeting:${meetingId}` });
+  assert.equal(meetingMemory.source, `meeting:${meetingId}`);
+  await assert.rejects(storeMemory({ orgId, kind: 'meeting', title: 'Meeting: Refund memory meeting', body: `${meetingBody}\nFabricated decision`, source: `meeting:${meetingId}` }), /recorded agenda, decisions/);
+  await assert.rejects(storeMemory({ orgId, kind: 'policy', title: 'Meeting: Refund memory meeting', body: meetingBody, source: `meeting:${meetingId}` }), /recorded agenda, decisions/);
 });
