@@ -307,7 +307,7 @@ function sampleMcpSimulationInput(schema = {}) {
 }
 async function toolCatalog(orgId, includeMcp = true) {
   if (!includeMcp) return TOOL_CATALOG;
-  const connections = await all('SELECT id,name,tools FROM mcp_connections WHERE org_id=? AND status="connected" ORDER BY name', orgId);
+  const connections = await all("SELECT id,name,tools FROM mcp_connections WHERE org_id=? AND status='connected' ORDER BY name", orgId);
   const externalTools = connections.flatMap((connection) => parseJson(connection.tools, []).map((tool) => ({
     key: mcpToolKey(connection.id, tool.name),
     label: `${connection.name} · ${tool.name}`,
@@ -351,7 +351,7 @@ function mcpProtocolAudit(orgId, connection, context = {}, employeeId = null, wo
   };
 }
 async function mcpToolDetails(orgId, key) {
-  const connections = await all('SELECT id,name,endpoint,token_ciphertext,tools FROM mcp_connections WHERE org_id=? AND status="connected"', orgId);
+  const connections = await all("SELECT id,name,endpoint,token_ciphertext,tools FROM mcp_connections WHERE org_id=? AND status='connected'", orgId);
   for (const connection of connections) {
     for (const tool of parseJson(connection.tools, [])) {
       if (mcpToolKey(connection.id, tool.name) === key) return { connection, tool };
@@ -568,7 +568,7 @@ async function storeSpec(orgId, employee, input, userId) {
   }
   const specId = id('spec');
   (await run('INSERT INTO employee_specs(id,employee_id,version,data,provenance,created_by,created_at) VALUES(?,?,?,?,?,?,?)', specId, employee.id, spec.version, JSON.stringify(spec), JSON.stringify(spec.provenance), userId, now()));
-  (await run('UPDATE employees SET name=?,title=?,department=?,profile_id=?,state=CASE WHEN state="active" THEN "probation" ELSE "draft" END,updated_at=? WHERE id=? AND org_id=?', spec.identity.name, spec.identity.title, spec.identity.departmentId, spec.profileId, now(), employee.id, orgId));
+  (await run("UPDATE employees SET name=?,title=?,department=?,profile_id=?,state=CASE WHEN state='active' THEN 'probation' ELSE 'draft' END,updated_at=? WHERE id=? AND org_id=?", spec.identity.name, spec.identity.title, spec.identity.departmentId, spec.profileId, now(), employee.id, orgId));
   (await run('UPDATE coworkers SET name=?,role=?,expertise=?,summary=?,updated_at=? WHERE org_id=? AND employee_id=?', spec.identity.name, spec.identity.title, JSON.stringify(spec.capabilities.map((capability) => capability.name)), [spec.mission, ...spec.responsibilities].join('\n').slice(0, 1000), now(), orgId, employee.id));
   (await event(orgId, 'employee.spec.versioned', { employeeId: employee.id, version: spec.version }, { user: { id: userId } }, employee.id));
   return { ...spec, id: specId };
@@ -1246,7 +1246,7 @@ async function simulate(orgId, simulation, employee, userId) {
   const suiteVersion = Number(simulation.version) || 1;
   const suiteSnapshot = { version: suiteVersion, ...suite, scenarioContext };
   (await run('INSERT INTO simulation_runs(id,org_id,simulation_id,suite_version,suite_snapshot,employee_id,spec_version,status,score,passed,evidence,created_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', runId, orgId, simulation.id, suiteVersion, JSON.stringify(suiteSnapshot), employee.id, employee.spec.version, 'completed', score, Number(passed), JSON.stringify(evidence), now(), now()));
-  (await run('UPDATE employees SET state=CASE WHEN state IN ("active","draft") THEN "probation" ELSE state END,updated_at=? WHERE id=? AND org_id=?', now(), employee.id, orgId));
+  (await run("UPDATE employees SET state=CASE WHEN state IN ('active','draft') THEN 'probation' ELSE state END,updated_at=? WHERE id=? AND org_id=?", now(), employee.id, orgId));
   const visibleEvidence = publicSimulationEvidence(evidence);
   (await event(orgId, passed ? 'simulation.passed' : 'simulation.failed', { runId, simulationId: simulation.id, score, passed, evidence: visibleEvidence }, {}, employee.id));
   return { id: runId, simulationId: simulation.id, suiteVersion, suiteSnapshot, employeeId: employee.id, specVersion: employee.spec.version, score, passed, status: 'completed', evidence: visibleEvidence, createdAt: now() };
@@ -1582,7 +1582,7 @@ async function handleRequest(req, res) {
 
   if (path === '/api/overview' && method === 'GET') {
     const employees = (await get('SELECT COUNT(*) AS count FROM employees WHERE org_id=?', org.id)).count;
-    const active = (await get('SELECT COUNT(*) AS count FROM employees WHERE org_id=? AND state="active"', org.id)).count;
+    const active = (await get("SELECT COUNT(*) AS count FROM employees WHERE org_id=? AND state='active'", org.id)).count;
     const pending = (await get('SELECT COUNT(*) AS count FROM workflows WHERE org_id=? AND status="input_required"', org.id)).count;
     const running = (await get('SELECT COUNT(*) AS count FROM workflows WHERE org_id=? AND status IN ("working","queued")', org.id)).count;
     const outcomes = await get("SELECT SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed FROM workflows WHERE org_id=?", org.id);
@@ -1646,7 +1646,7 @@ async function handleRequest(req, res) {
       if (!(await lockEmployee(org.id, restoreEmployee[0]))) throw new HttpError(404, 'Employee not found.');
       const current = await getEmployee(org.id, restoreEmployee[0]);
       if (current.state !== 'archived') throw new HttpError(409, 'Only archived employees can be restored.');
-      await run('UPDATE employees SET state="draft",updated_at=? WHERE id=? AND org_id=?', now(), current.id, org.id);
+      await run("UPDATE employees SET state='draft',updated_at=? WHERE id=? AND org_id=?", now(), current.id, org.id);
       await event(org.id, 'employee.restored', { employeeId: current.id, state: 'draft' }, context, current.id);
       return getEmployee(org.id, current.id);
     });
@@ -1671,7 +1671,7 @@ async function handleRequest(req, res) {
     if (employee.state === 'archived') throw new HttpError(409, 'Archived employees cannot be deployed.');
     const eligible = (await get('SELECT id,score FROM simulation_runs WHERE org_id=? AND employee_id=? AND spec_version=? AND passed=1 ORDER BY created_at DESC LIMIT 1', org.id, employee.id, employee.spec?.version ?? 0));
     if (!eligible) throw new HttpError(409, 'Run and pass a probation simulation for the latest spec version before deploying.');
-    (await run('UPDATE employees SET state="active",updated_at=? WHERE id=? AND org_id=?', now(), employee.id, org.id));
+    (await run("UPDATE employees SET state='active',updated_at=? WHERE id=? AND org_id=?", now(), employee.id, org.id));
     (await event(org.id, 'employee.activated', { employeeId: employee.id, specVersion: employee.spec.version, simulationRun: eligible.id }, context, employee.id));
     return sendJson(res, 200, (await getEmployee(org.id, employee.id)));
   }
@@ -3066,7 +3066,7 @@ function rejectUpgrade(socket, status = '401 Unauthorized') {
   socket.destroy();
 }
 
-const server = createServer(async (req, res) => {
+export async function handleHttpRequest(req, res) {
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
   res.setHeader('x-frame-options', 'DENY');
@@ -3095,7 +3095,9 @@ const server = createServer(async (req, res) => {
     if (res.headersSent) return res.destroy();
     return sendJson(res, status, { error: error.code || 'internal_error', message: status >= 500 ? 'The request could not be completed.' : error.message });
   }
-});
+}
+
+const server = createServer(handleHttpRequest);
 
 server.on('upgrade', (req, socket) => {
   void (async () => {
@@ -3123,9 +3125,11 @@ server.on('upgrade', (req, socket) => {
 
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || '127.0.0.1';
-const workflowPoller = setInterval(pollWorkflowQueue, 2000);
-workflowPoller.unref?.();
-server.listen(port, host, async () => {
-  (await pollWorkflowQueue());
-  console.log(`CrewOS listening on http://${host}:${port}`);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const workflowPoller = setInterval(pollWorkflowQueue, 2000);
+  workflowPoller.unref?.();
+  server.listen(port, host, async () => {
+    (await pollWorkflowQueue());
+    console.log(`CrewOS listening on http://${host}:${port}`);
+  });
+}
