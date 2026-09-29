@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, validateNeonAuthBaseUrl } from '../lib/neon-auth.mjs';
+
+test('Neon Auth endpoint stays under the configured HTTPS auth path', () => {
+  const url = neonAuthEndpoint('https://ep-main.neonauth.us-east-2.aws.neon.tech/neondb/auth', 'sign-in/email', '?returnTo=%2F');
+  assert.equal(url.href, 'https://ep-main.neonauth.us-east-2.aws.neon.tech/neondb/auth/sign-in/email?returnTo=%2F');
+  assert.throws(() => validateNeonAuthBaseUrl('http://localhost/neondb/auth'), /HTTPS/);
+  assert.throws(() => neonAuthEndpoint('https://ep-main.neonauth.us-east-2.aws.neon.tech/neondb/auth', '../admin'), /Invalid Neon Auth route/);
+});
+
+test('Neon Auth session parsing accepts valid identities and rejects incomplete or unverified users', () => {
+  const parsed = parseNeonAuthSession({ user: { id: 'neon-user-1', email: 'one@example.test', name: 'One', emailVerified: true }, session: { id: 's1' } });
+  assert.deepEqual(parsed, {
+    user: { id: 'neon-user-1', email: 'one@example.test', name: 'One', emailVerified: true },
+    session: { id: 's1' },
+  });
+  assert.equal(parseNeonAuthSession({ user: { id: 'neon-user-2', email: 'two@example.test' } }).user.emailVerified, false);
+  assert.equal(parseNeonAuthSession({ user: { id: 'neon-user-3' } }), null);
+  assert.equal(parseNeonAuthSession(null), null);
+});
+
+test('Neon Auth cookies can be proxied as same-origin cookies without upstream domains', () => {
+  assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/dbname/auth; Domain=auth.neon.tech; HttpOnly; Secure'), 'neon.session=x; HttpOnly; Secure; Path=/');
+  assert.equal(rewriteNeonAuthCookie('neon.session=x; Path=/; HttpOnly'), 'neon.session=x; Path=/; HttpOnly');
+});

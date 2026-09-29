@@ -21,3 +21,23 @@ test('production requires PostgreSQL configuration', () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /DATABASE_URL is required in production/);
 });
+
+test('production PostgreSQL requires a Neon Auth endpoint', () => {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    "await import('./lib/db.mjs')",
+  ], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://app:secret@ep-example-pooler.neon.tech/neondb?sslmode=require',
+      NEON_AUTH_BASE_URL: '',
+    },
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /NEON_AUTH_BASE_URL is required in production/);
+});

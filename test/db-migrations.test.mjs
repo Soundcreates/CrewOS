@@ -13,6 +13,8 @@ const migrationVersions = [
   'numeric-simulated-refunds',
   'ownership-and-coworker-invariants',
   'simulation-version-backfill',
+  'neon-auth-user-link',
+  'neon-signup-intents',
 ];
 
 function initializeDatabase(filename) {
@@ -78,6 +80,9 @@ test('fresh startup records ordered migrations and reruns without changing histo
     const database = new DatabaseSync(filename);
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coworker_relationships'").get());
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_memberships_single_owner'").get());
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_users_auth_user_id'").get());
+    assert.ok(database.prepare('PRAGMA table_info(users)').all().some((row) => row.name === 'auth_user_id'));
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='signup_intents'").get());
     database.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
