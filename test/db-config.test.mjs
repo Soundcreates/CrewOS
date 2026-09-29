@@ -41,3 +41,23 @@ test('production PostgreSQL requires a Neon Auth endpoint', () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /NEON_AUTH_BASE_URL is required in production/);
 });
+
+test('local Neon PostgreSQL cannot silently fall back to local password auth', () => {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    "await import('./lib/db.mjs')",
+  ], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'development',
+      DATABASE_URL: 'postgresql://app:secret@ep-main-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require',
+      NEON_AUTH_BASE_URL: '',
+    },
+  });
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /NEON_AUTH_BASE_URL is required when DATABASE_URL is set/);
+});
