@@ -44,6 +44,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Show field-level before/after changes while a manager edits an employee spec.
 - [x] Animate office avatars by activity and glide them between desks and meeting rooms on live refresh.
 - [x] Connect Jira Cloud through CSRF-bound OAuth, encrypt and rotate refresh tokens, select an authorized project, and route issue create/delete through the policy-gated executor and verifier.
+- [x] Populate Jira settings from authorized sites/projects and let managers edit human coworker profiles; coworker profile deletion still needs an API route and UI control.
 - [x] Execute allowed Solari simulation actions in a fresh browser, sandbox, or desktop; expose browser replay through manager-only evidence links.
 - [x] Have the employee planner propose each scenario action before scoring it; record planner mode, exact input match, and unexpected extra actions.
 - [x] Add Pinecone semantic retrieval by organization namespace with employee filtering, safe SQLite fallback, a legacy-vector migration command, and local/Pinecone candidate merging.
