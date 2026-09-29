@@ -257,6 +257,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   const meetingRun = await request('POST', `/api/meetings/${scheduled.json().id}/run`, { cookie: ownerCookie, body: {} });
   assert.equal(meetingRun.statusCode, 200, meetingRun.body);
   assert.equal(meetingRun.json().positions.length, 2);
+  assert.ok(meetingRun.json().positions.every((position) => position.position === 'No model-generated position was available for this turn.'));
 
   const persistedMeeting = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
   assert.equal(persistedMeeting.statusCode, 200, persistedMeeting.body);
@@ -351,6 +352,118 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(otherMeetings.statusCode, 200, otherMeetings.body);
   assert.ok(!otherMeetings.json().some((item) => item.id === scheduled.json().id));
   assert.equal((await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: otherCookie })).statusCode, 404);
+});
+
+test('meeting orchestration persists assigned actions and queues follow-up work for an active employee', async () => {
+  const signup = await request('POST', '/api/auth/signup', {
+    body: { name: 'Meeting Owner', email: 'meeting-owner@example.test', password: 'owner-password-123', organization: 'Meeting Follow-up Flow' },
+  });
+  assert.equal(signup.statusCode, 201, signup.body);
+  const cookie = sessionCookie(signup);
+
+  const document = await request('POST', '/api/documents', {
+    cookie,
+    body: { filename: 'Customer Refund SOP.txt', contentBase64: Buffer.from('Refund requests over $500 require manager approval. Record the approval in the customer case.').toString('base64') },
+  });
+  assert.equal(document.statusCode, 201, document.body);
+  const compiled = await request('POST', '/api/specs/compile', {
+    cookie,
+    body: { name: 'Meeting Refund Specialist', title: 'Meeting Refund Specialist', department: 'Support', documentIds: [document.json().id] },
+  });
+  assert.equal(compiled.statusCode, 200, compiled.body);
+  const draft = compiled.json().draft;
+  const employees = await Promise.all([
+    createEmployee(cookie, draft, 'Active Meeting Specialist'),
+    createEmployee(cookie, draft, 'Meeting Colleague'),
+  ]);
+
+  const suites = await request('GET', '/api/simulations', { cookie });
+  assert.equal(suites.statusCode, 200, suites.body);
+  const suite = suites.json().find((item) => item.name === 'Refund over limit');
+  assert.ok(suite);
+  const probation = await request('POST', `/api/simulations/${suite.id}/run`, { cookie, body: { employeeId: employees[0].id } });
+  assert.equal(probation.statusCode, 201, probation.body);
+  assert.equal(probation.json().passed, true);
+  const deployed = await request('POST', `/api/employees/${employees[0].id}/deploy`, { cookie, body: {} });
+  assert.equal(deployed.statusCode, 200, deployed.body);
+  assert.equal(deployed.json().state, 'active');
+
+  const meeting = await request('POST', '/api/meetings', {
+    cookie,
+    body: { title: 'Refund approval planning', agenda: ['Confirm the approval requirement and assign documentation.'], participantIds: employees.map((employee) => employee.id) },
+  });
+  assert.equal(meeting.statusCode, 201, meeting.body);
+  const prepared = await request('POST', `/api/meetings/${meeting.json().id}/prepare`, { cookie, body: {} });
+  assert.equal(prepared.statusCode, 200, prepared.body);
+  const discussion = await request('POST', `/api/meetings/${meeting.json().id}/discuss`, { cookie, body: {} });
+  assert.equal(discussion.statusCode, 200, discussion.body);
+
+  const decision = 'Refunds above $500 require manager approval.';
+  const actionTitle = 'Document the manager approval checklist for refunds above $500.';
+  const orchestrationEmployeeIds = [];
+  const previousFetch = globalThis.fetch;
+  const previousApiKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'mock-openai-key-for-meeting-test';
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.endsWith('/chat/completions')) {
+      const requestBody = JSON.parse(options.body);
+      assert.match(requestBody.messages[0].content, /Facilitate exactly one structured meeting turn/);
+      const context = JSON.parse(requestBody.messages[1].content);
+      const employeeId = context.participant.employeeId;
+      orchestrationEmployeeIds.push(employeeId);
+      return new Response(JSON.stringify({
+        model: 'mock-meeting-model',
+        choices: [{ message: { content: JSON.stringify({
+          position: { employeeId, position: 'The approval threshold is documented in the source policy.', evidenceIds: [], risks: [] },
+          decisions: [decision],
+          actions: employeeId === employees[0].id ? [{ employeeId, title: actionTitle }] : [],
+        }) } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.endsWith('/embeddings')) return new Response('', { status: 503 });
+    throw new Error(`Unexpected request in mocked meeting flow: ${url}`);
+  };
+
+  let completed;
+  try {
+    completed = await request('POST', `/api/meetings/${meeting.json().id}/run`, { cookie, body: {} });
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousApiKey;
+  }
+
+  assert.equal(completed.statusCode, 200, completed.body);
+  assert.deepEqual(new Set(orchestrationEmployeeIds), new Set(employees.map((employee) => employee.id)));
+  assert.deepEqual(completed.json().decisions, [decision]);
+  assert.deepEqual(completed.json().actions, [{ employeeId: employees[0].id, title: actionTitle }]);
+  assert.equal(completed.json().followupWorkflows.length, 1);
+
+  const persisted = await request('GET', `/api/meetings/${meeting.json().id}`, { cookie });
+  assert.equal(persisted.statusCode, 200, persisted.body);
+  assert.equal(persisted.json().status, 'completed');
+  assert.deepEqual(persisted.json().decisions.decisions, [decision]);
+  const [actionItem] = persisted.json().actionItems;
+  assert.equal(actionItem.title, actionTitle);
+  assert.equal(actionItem.employee_id, employees[0].id);
+  assert.equal(actionItem.employee_state, 'active');
+  assert.equal(actionItem.status, 'open');
+  assert.equal(actionItem.workflow_id, completed.json().followupWorkflows[0]);
+
+  const workflow = await request('GET', `/api/workflows/${actionItem.workflow_id}`, { cookie });
+  assert.equal(workflow.statusCode, 200, workflow.body);
+  assert.equal(workflow.json().employee_id, employees[0].id);
+  assert.ok(workflow.json().goal.includes(actionTitle));
+
+  const workflowOutcome = await waitForWorkflow(cookie, actionItem.workflow_id);
+  assert.equal(workflowOutcome.employee_id, employees[0].id);
+  if (workflowOutcome.status === 'completed' || workflowOutcome.status === 'failed') {
+    const source = workflowOutcome.status === 'completed' ? `workflow:${actionItem.workflow_id}` : `workflow-failure:${actionItem.workflow_id}`;
+    await waitForMemory(cookie, actionTitle, employees[0].id, source);
+  } else {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
 });
 
 test('spec compilation bounds long documents and keeps full stored text available for provenance checks', async () => {
