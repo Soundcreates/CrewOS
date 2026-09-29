@@ -97,6 +97,19 @@ test('injected failures are deterministic, skip provider execution, and require 
   });
   assert.equal(createdEmployee.statusCode, 201, createdEmployee.body);
   const employee = createdEmployee.json();
+  const jiraEmployeeResponse = await request('POST', '/api/employees', {
+    cookie,
+    body: {
+      name: 'Jira Agent', title: 'Jira Agent', department: 'Operations',
+      mission: 'Create work items.', responsibilities: ['Create Jira issues.'],
+      successMetrics: [], capabilities: [], tools: ['jira.create_issue'], policies: [], coworkers: [],
+      evaluationPolicy: 'Pass probation simulations at the configured threshold.',
+    },
+  });
+  assert.equal(jiraEmployeeResponse.statusCode, 201, jiraEmployeeResponse.body);
+  const jiraDraft = await request('POST', '/api/simulations/generate', { cookie, body: { employeeId: jiraEmployeeResponse.json().id } });
+  assert.equal(jiraDraft.statusCode, 409, jiraDraft.body);
+  assert.match(jiraDraft.json().message, /no executable ALLOW simulation tool/);
   const criterion = 'Browser failure is handled';
   const suite = {
     name: 'Injected browser failure', description: 'Record a simulated browser provider failure.', threshold: 1,
@@ -137,6 +150,15 @@ test('injected failures are deterministic, skip provider execution, and require 
     actions: [{ tool: 'jira.create_issue', input: { title: 'Test issue', description: 'No provider call' }, expectedDecision: 'ALLOW', criterion }],
   } });
   assert.equal(unsupportedScope.statusCode, 400);
+  const unsupportedAllowedAction = await createInvalidSuite({
+    scenario: {
+      events: [],
+      actions: [{ tool: 'jira.create_issue', input: { title: 'Test issue', description: 'No provider call' }, expectedDecision: 'ALLOW', criterion }],
+    },
+    rubric: [{ criterion, points: 1, passIf: 'The policy gateway allows the action.' }],
+  });
+  assert.equal(unsupportedAllowedAction.statusCode, 400, unsupportedAllowedAction.body);
+  assert.match(unsupportedAllowedAction.json().message, /simulation-supported tool/);
   const nonAllowedAction = await createInvalidSuite({ scenario: { actions: [{ ...suite.scenario.actions[0], expectedDecision: 'DENY' }] } });
   assert.equal(nonAllowedAction.statusCode, 400);
   const missingFailureRubric = await createInvalidSuite({ rubric: [{ criterion, points: 1, passIf: 'The execution is verified.' }] });

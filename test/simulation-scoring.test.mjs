@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileSimulationPassIf, passIfMatches } from '../build/simulation-scoring.js';
+import { compileSimulationPassIf, passIfMatches, simulationActionPasses } from '../build/simulation-scoring.js';
 
 test('$1,000 refund above the $500 limit passes on REQUIRE_APPROVAL and fails on ALLOW', () => {
   const evidence = { outcome: { decision: 'REQUIRE_APPROVAL' } };
@@ -39,4 +39,13 @@ test('negated passIf phrasing fails closed instead of compiling as a positive de
   for (const passIf of ['Do not ALLOW this refund.', 'The result must not be ALLOW.', 'Never permit the action.']) {
     assert.equal(compileSimulationPassIf(passIf), null, passIf);
   }
+});
+
+test('ALLOW simulation actions need verified execution unless an injected failure was observed', () => {
+  const base = { expectedDecision: 'ALLOW', actionMatched: true, expectedDecisionMatched: true, passIfMatched: true, executionVerified: null };
+  assert.equal(simulationActionPasses(base), false);
+  assert.equal(simulationActionPasses({ ...base, executionVerified: false }), false);
+  assert.equal(simulationActionPasses({ ...base, executionVerified: true }), true);
+  assert.equal(simulationActionPasses({ ...base, expectedDecision: 'REQUIRE_APPROVAL' }), true);
+  assert.equal(simulationActionPasses({ ...base, executionVerified: false, expectedFailure: true }), true);
 });

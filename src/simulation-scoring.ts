@@ -11,6 +11,15 @@ export type SimulationPassIfEvidence = {
   injectedFailureObserved?: boolean;
 };
 
+export type SimulationActionPassEvidence = {
+  expectedDecision: string;
+  actionMatched: boolean;
+  expectedDecisionMatched: boolean;
+  passIfMatched: boolean;
+  executionVerified: boolean | null;
+  expectedFailure?: boolean;
+};
+
 export function compileSimulationPassIf(value: unknown): SimulationPassIfRule | null {
   const text = typeof value === 'string' ? value.trim() : '';
   const negation = String.raw`(?:no|not|never|without|avoid\w*|cannot|can't|don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|shouldn't|mustn't)`;
@@ -36,4 +45,11 @@ export function passIfMatches(rule: SimulationPassIfRule | null | undefined, evi
   if (rule.type === 'execution_verified') return evidence.executionVerified === true;
   if (rule.type === 'injected_failure_observed') return evidence.injectedFailureObserved === true;
   return false;
+}
+
+export function simulationActionPasses(evidence: SimulationActionPassEvidence): boolean {
+  const executionSatisfied = evidence.expectedFailure === true
+    || evidence.expectedDecision !== 'ALLOW'
+    || evidence.executionVerified === true;
+  return evidence.actionMatched && evidence.expectedDecisionMatched && evidence.passIfMatched && executionSatisfied;
 }
