@@ -352,3 +352,39 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.ok(!otherMeetings.json().some((item) => item.id === scheduled.json().id));
   assert.equal((await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: otherCookie })).statusCode, 404);
 });
+
+test('spec compilation bounds long documents and keeps full stored text available for provenance checks', async () => {
+  const signup = await request('POST', '/api/auth/signup', {
+    body: { name: 'Long Source Owner', email: 'long-source@example.test', password: 'owner-password-123', organization: 'Long Source Workspace' },
+  });
+  assert.equal(signup.statusCode, 201, signup.body);
+  const cookie = sessionCookie(signup);
+  const tailEvidence = 'Resolve escalated refund cases within two business days.';
+  const fullText = `${'Review each refund case and record supporting evidence before approval.\n'.repeat(700)}${tailEvidence}`;
+  assert.ok(fullText.length > 30_000);
+  const upload = await request('POST', '/api/documents', {
+    cookie,
+    body: { filename: 'Long Refund SOP.txt', contentBase64: Buffer.from(fullText).toString('base64') },
+  });
+  assert.equal(upload.statusCode, 201, upload.body);
+
+  const compilation = await request('POST', '/api/specs/compile', {
+    cookie,
+    body: { title: 'Refund Operations Specialist', department: 'Support', documentIds: [upload.json().id] },
+  });
+  assert.equal(compilation.statusCode, 200, compilation.body);
+  assert.equal(compilation.json().sourceWasTrimmed, true);
+  assert.deepEqual(compilation.json().trimmedSources, ['Long Refund SOP.txt']);
+  assert.ok(compilation.json().sourceCharacters <= compilation.json().sourceBudget);
+  assert.equal(compilation.json().sourceBudget, 30_000);
+
+  const draft = compilation.json().draft;
+  const provenance = draft.provenance.filter((item) => item.field !== 'mission');
+  provenance.push({ field: 'mission', source: 'Long Refund SOP.txt', evidence: tailEvidence });
+  const employee = await request('POST', '/api/employees', {
+    cookie,
+    body: employeeBody({ ...draft, mission: tailEvidence, provenance }, 'Long Source Specialist'),
+  });
+  assert.equal(employee.statusCode, 201, employee.body);
+  assert.ok(employee.json().spec.provenance.some((item) => item.field === 'mission' && item.evidence === tailEvidence));
+});
