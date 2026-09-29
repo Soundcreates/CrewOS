@@ -19,8 +19,31 @@ test('sample job description produces an ungranted fallback EmployeeSpec draft',
     'Escalate refund requests over $500 for manager approval.',
     'Create Jira issues to track unresolved vendor defects.',
   ]);
+  assert.deepEqual(draft.capabilities, [
+    { name: 'Ownership: customer cases', description: 'Own customer cases from intake through resolution.' },
+    { name: 'Review: customer requests', description: 'Review customer requests within one business day.' },
+    { name: 'Escalation: refund requests', description: 'Escalate refund requests over $500 for manager approval.' },
+    { name: 'Creation: Jira issues', description: 'Create Jira issues to track unresolved vendor defects.' },
+  ]);
+  assert.deepEqual(draft.successMetrics, [
+    { name: 'Review customer requests within one business day', target: 1 },
+  ]);
   assert.deepEqual(draft.tools, []);
   assert.deepEqual(draft.policies, []);
+});
+
+test('fallback emits only bounded, explicitly evidenced numeric metrics', () => {
+  const draft = compileFallback([
+    'Maintain at least 95% resolution rate across support cases.',
+    'Resolve customer cases within 420 days.',
+    'Escalate refunds over $500 for manager approval.',
+    'Achieve 101% accuracy across reviewed customer requests.',
+  ].join('\n'), 'Support specialist', 'Support');
+
+  assert.deepEqual(draft.successMetrics, [
+    { name: 'Maintain at least 95% resolution rate across support cases', target: 95 },
+  ]);
+  assert.deepEqual(draft.tools, []);
 });
 
 test('draft provenance accepts exact source excerpts and labels unsupported fields as inference', () => {

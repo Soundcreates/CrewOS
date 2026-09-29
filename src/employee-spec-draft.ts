@@ -10,15 +10,65 @@ type DraftSpec = {
 
 type DraftSource = { name: string; text: string };
 
+const capabilityActions = new Map([
+  ['own', 'Ownership'], ['review', 'Review'], ['escalate', 'Escalation'], ['create', 'Creation'],
+  ['coordinate', 'Coordination'], ['manage', 'Management'], ['maintain', 'Maintenance'], ['monitor', 'Monitoring'],
+  ['resolve', 'Resolution'], ['track', 'Tracking'], ['triage', 'Triage'], ['analyze', 'Analysis'],
+  ['investigate', 'Investigation'],
+]);
+const numberWords = new Map([
+  ['a', 1], ['an', 1], ['one', 1], ['two', 2], ['three', 3], ['four', 4], ['five', 5],
+  ['six', 6], ['seven', 7], ['eight', 8], ['nine', 9], ['ten', 10], ['twelve', 12],
+]);
+
+function capabilityFromResponsibility(responsibility: string) {
+  const match = responsibility.match(/^([a-z]+)\s+(.+)$/i);
+  const action = match && capabilityActions.get(match[1].toLowerCase());
+  if (!match || !action) return null;
+  const object = match[2].split(/\b(?:from|through|within|over|under|for|to|by|with|using|via|across|before|after|and)\b/i)[0]
+    .replace(/[.!?;:,]+$/, '').trim();
+  if (object.length < 3 || object.length > 80) return null;
+  return { name: `${action}: ${object}`, description: responsibility };
+}
+
+function numberValue(value: string) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : numberWords.get(value.toLowerCase());
+}
+
+function metricsFromLine(line: string) {
+  const metrics: { name: string; target: number }[] = [];
+  const time = line.match(/\bwithin\s+(\d+(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+((?:business\s+)?(?:hours?|days?|weeks?|months?))\b/i);
+  if (time) {
+    const target = numberValue(time[1]);
+    const unit = time[2].toLowerCase().replace(/^business\s+/, '').replace(/s$/, '');
+    const maximum = { hour: 24 * 365, day: 365, week: 52, month: 12 }[unit];
+    if (target && target > 0 && maximum !== undefined && target <= maximum) metrics.push({ name: line.replace(/[.!?]+$/, ''), target });
+  }
+
+  const percentage = line.match(/\b(\d+(?:\.\d+)?)\s*(?:%|percent\b)/i);
+  if (percentage && /\b(?:accuracy|quality|satisfaction|rate|compliance|success|resolution|uptime|availability|sla|cases|requests|tickets)\b/i.test(line)) {
+    const target = Number(percentage[1]);
+    if (target > 0 && target <= 100) metrics.push({ name: line.replace(/[.!?]+$/, ''), target });
+  }
+  return metrics;
+}
+
 export function compileFallback(source: string, jobTitle: string, department: string) {
-  const responsibilities = source.split(/\n+/)
+  const lines = source.split(/\n+/)
     .map((line) => line.replace(/^\s*[-*•\d.)]+\s*/, '').trim())
     .filter((line) => !/^\[Source:.*\]$/i.test(line) && normalizedEvidence(line) !== normalizedEvidence(jobTitle) && line.length > 20 && line.length < 260);
+  const responsibilities = [...new Set(lines)].slice(0, 8);
+  const capabilities = responsibilities.flatMap((item) => {
+    const capability = capabilityFromResponsibility(item);
+    return capability ? [capability] : [];
+  }).filter((item, index, all) => all.findIndex((candidate) => normalizedEvidence(candidate.name) === normalizedEvidence(item.name)) === index).slice(0, 8);
+  const successMetrics = [...new Map(lines.flatMap(metricsFromLine).map((metric) => [`${normalizedEvidence(metric.name)}:${metric.target}`, metric])).values()].slice(0, 20);
   return {
     mission: `Deliver reliable ${jobTitle.toLowerCase()} work for ${department}.`,
-    responsibilities: [...new Set(responsibilities)].slice(0, 8),
-    capabilities: [],
-    successMetrics: [],
+    responsibilities,
+    capabilities,
+    successMetrics,
     tools: [],
     policies: [],
     coworkers: [],
