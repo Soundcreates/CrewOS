@@ -74,6 +74,31 @@ function sessionCookie(response) {
   return cookie.split(';', 1)[0];
 }
 
+function samplePdf(text) {
+  const literal = text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
+  const content = Buffer.from(`BT /F1 12 Tf 72 720 Td (${literal}) Tj ET`, 'ascii');
+  const stream = Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`), content, Buffer.from('\nendstream')]);
+  const objects = [
+    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
+    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+    Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'),
+    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'),
+    stream,
+  ];
+  const chunks = [Buffer.from('%PDF-1.4\n')];
+  const offsets = [];
+  let offset = chunks[0].length;
+  for (const [index, object] of objects.entries()) {
+    offsets.push(offset);
+    const chunk = Buffer.concat([Buffer.from(`${index + 1} 0 obj\n`), object, Buffer.from('\nendobj\n')]);
+    chunks.push(chunk);
+    offset += chunk.length;
+  }
+  const crossReferenceOffset = offset;
+  chunks.push(Buffer.from(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n${offsets.map((value) => `${String(value).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${offsets.length + 1} /Root 1 0 R >>\nstartxref\n${crossReferenceOffset}\n%%EOF\n`));
+  return Buffer.concat(chunks);
+}
+
 function employeeBody(draft, name, provenance = draft.provenance) {
   return {
     name,
@@ -150,15 +175,23 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   });
   assert.equal(upload.statusCode, 201, upload.body);
   assert.ok(upload.json().characters >= 20);
+  const jobDescription = 'Customer Support Specialist job description: Resolve customer refund questions, verify payment details, and document case outcomes.';
+  const jobDescriptionUpload = await request('POST', '/api/documents', {
+    cookie: ownerCookie,
+    body: { filename: 'Customer Support JD.pdf', contentBase64: samplePdf(jobDescription).toString('base64') },
+  });
+  assert.equal(jobDescriptionUpload.statusCode, 201, jobDescriptionUpload.body);
+  assert.ok(jobDescriptionUpload.json().characters >= 20);
 
   const compilation = await request('POST', '/api/specs/compile', {
     cookie: ownerCookie,
-    body: { name: 'Refund Operations Specialist', title: 'Refund Operations Specialist', department: 'Support', documentIds: [upload.json().id] },
+    body: { name: 'Refund Operations Specialist', title: 'Refund Operations Specialist', department: 'Support', documentIds: [upload.json().id, jobDescriptionUpload.json().id] },
   });
   assert.equal(compilation.statusCode, 200, compilation.body);
   const draft = compilation.json().draft;
-  assert.deepEqual(compilation.json().sources, ['Customer Refund SOP.txt']);
+  assert.deepEqual(compilation.json().sources, ['Customer Refund SOP.txt', 'Customer Support JD.pdf']);
   assert.ok(draft.responsibilities.some((item) => item.includes('Refund requests over $500')));
+  assert.ok(draft.responsibilities.some((item) => item.includes('Resolve customer refund questions')));
   assert.deepEqual(draft.tools, [], 'compiler suggestions must not become tool grants');
   assert.ok(compilation.json().toolSuggestions.some((item) => item.tool === 'payments.refund'));
 
@@ -186,7 +219,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
       identity: employees[0].spec.identity,
       profileId: employees[0].spec.profileId,
       mission: `${employees[0].spec.mission} Review escalations weekly.`,
-      responsibilities: employees[0].spec.responsibilities,
+      responsibilities: [...employees[0].spec.responsibilities, 'Publish a review checklist after each above-limit refund decision.'],
       successMetrics: employees[0].spec.successMetrics,
       capabilities: employees[0].spec.capabilities,
       tools: employees[0].spec.tools,
@@ -199,7 +232,13 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(edited.statusCode, 201, edited.body);
   assert.equal(edited.json().version, 2);
   assert.ok(edited.json().provenance.some((item) => item.field === 'mission' && item.source === 'Manager edit'));
-  assert.ok(edited.json().provenance.some((item) => item.field === 'responsibilities' && item.source === 'Customer Refund SOP.txt'));
+  assert.ok(edited.json().provenance.some((item) => item.field === 'responsibilities' && item.source === 'Manager edit'));
+  assert.ok(edited.json().responsibilities.some((item) => item.includes('Publish a review checklist')));
+  const versionHistory = await request('GET', `/api/employees/${employees[0].id}`, { cookie: ownerCookie });
+  assert.equal(versionHistory.statusCode, 200, versionHistory.body);
+  assert.deepEqual(versionHistory.json().versions.map((version) => version.version), [2, 1]);
+  assert.ok(versionHistory.json().versions[0].responsibilities.some((item) => item.includes('Publish a review checklist')));
+  assert.ok(!versionHistory.json().versions[1].responsibilities.some((item) => item.includes('Publish a review checklist')));
   employees[0].spec = edited.json();
   const policies = await request('GET', '/api/policies', { cookie: ownerCookie });
   assert.equal(policies.statusCode, 200, policies.body);
