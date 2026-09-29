@@ -91,7 +91,8 @@ test('signup, invitation roles, EmployeeSpec creation, and protected API access 
   });
   assert.equal(managerJoin.statusCode, 200);
   const managerCookie = sessionCookie(managerJoin);
-  assert.equal((await request('GET', '/api/auth/me', { cookie: managerCookie })).json().organization.role, 'manager');
+  const managerIdentity = (await request('GET', '/api/auth/me', { cookie: managerCookie })).json();
+  assert.equal(managerIdentity.organization.role, 'manager');
 
   const employee = await request('POST', '/api/employees', {
     cookie: managerCookie,
@@ -111,6 +112,19 @@ test('signup, invitation roles, EmployeeSpec creation, and protected API access 
   assert.deepEqual(employee.json().spec.tools, []);
   assert.equal((await request('GET', '/api/office', { cookie: managerCookie })).statusCode, 200);
 
+  const meeting = await request('POST', '/api/meetings', {
+    cookie: managerCookie,
+    body: { title: 'Private brief access test', agenda: ['Review support cases'], participantIds: [employee.json().id] },
+  });
+  assert.equal(meeting.statusCode, 201);
+  await runDb(
+    'INSERT INTO meeting_briefs(id,meeting_id,employee_id,brief,source_memory_ids,created_at) VALUES(?,?,?,?,?,?)',
+    'brief_private_test', meeting.json().id, employee.json().id, 'Confidential employee context', '[]', now(),
+  );
+  const managerMeeting = await request('GET', `/api/meetings/${meeting.json().id}`, { cookie: managerCookie });
+  assert.equal(managerMeeting.statusCode, 200);
+  assert.equal(managerMeeting.json().briefs[0].brief, 'Confidential employee context');
+
   const inviteMember = await request('POST', '/api/members/invite', {
     cookie: ownerCookie,
     body: { email: 'member@example.test', role: 'member' },
@@ -121,6 +135,12 @@ test('signup, invitation roles, EmployeeSpec creation, and protected API access 
   });
   const memberCookie = sessionCookie(memberJoin);
   assert.equal((await request('GET', '/api/auth/me', { cookie: memberCookie })).json().organization.role, 'member');
+
+  const memberMeeting = await request('GET', `/api/meetings/${meeting.json().id}`, { cookie: memberCookie });
+  assert.equal(memberMeeting.statusCode, 200);
+  assert.deepEqual(memberMeeting.json().briefs, []);
+  assert.equal(memberMeeting.json().title, 'Private brief access test');
+  assert.deepEqual(memberMeeting.json().agenda, ['Review support cases']);
 
   const forbidden = await request('POST', '/api/employees', {
     cookie: memberCookie,

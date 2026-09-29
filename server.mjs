@@ -2470,7 +2470,9 @@ async function handleRequest(req, res) {
   if (meetingDetail && method === 'GET') {
     const meeting = (await get('SELECT * FROM meetings WHERE id=? AND org_id=?', meetingDetail[0], org.id));
     if (!meeting) throw new HttpError(404, 'Meeting not found.');
-    const briefs = (await all('SELECT b.*,e.name AS employee_name FROM meeting_briefs b JOIN employees e ON e.id=b.employee_id WHERE b.meeting_id=? ORDER BY e.name', meeting.id)).map((row) => ({ ...row, sourceMemoryIds: parseJson(row.source_memory_ids, []) }));
+    const briefs = (roleRank[org.role] ?? -1) >= roleRank.manager
+      ? (await all('SELECT b.*,e.name AS employee_name FROM meeting_briefs b JOIN employees e ON e.id=b.employee_id WHERE b.meeting_id=? ORDER BY e.name', meeting.id)).map((row) => ({ ...row, sourceMemoryIds: parseJson(row.source_memory_ids, []) }))
+      : [];
     const messages = (await all('SELECT m.*,f.name AS from_name,t.name AS to_name FROM agent_messages m LEFT JOIN employees f ON f.id=m.from_employee_id LEFT JOIN employees t ON t.id=m.to_employee_id WHERE m.org_id=? AND m.meeting_id=? ORDER BY m.created_at', org.id, meeting.id)).map((row) => ({ ...row, evidenceIds: parseJson(row.evidence_ids, []) }));
     const actions = (await all('SELECT a.*,w.status AS workflow_status,e.state AS employee_state FROM action_items a LEFT JOIN workflows w ON w.id=a.workflow_id LEFT JOIN employees e ON e.id=a.employee_id WHERE a.org_id=? AND a.meeting_id=? ORDER BY a.created_at', org.id, meeting.id));
     return sendJson(res, 200, { ...meeting, agenda: parseJson(meeting.agenda, []), participantIds: parseJson(meeting.participant_ids, []), decisions: parseJson(meeting.decisions, []), briefs, messages, actionItems: actions });
