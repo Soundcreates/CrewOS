@@ -2763,7 +2763,25 @@ async function handleRequest(req, res) {
     const apiKey = await getSecret(org.id, 'solari');
     if (!apiKey) return sendJson(res, 200, { available: false, message: 'Connect a Solari key to view provider-billed usage.' });
     try {
-      const usage = await getSolariUsageSessions(apiKey);
+      const [environments, toolRuns, simulationRuns] = await Promise.all([
+        all("SELECT provider_id,created_at FROM environments WHERE org_id=? AND kind='browser' AND provider_id IS NOT NULL ORDER BY created_at DESC LIMIT 100", org.id),
+        all("SELECT output,created_at FROM tool_runs WHERE org_id=? AND tool='solari.browser.open' AND status='completed' ORDER BY created_at DESC LIMIT 100", org.id),
+        all('SELECT evidence,created_at FROM simulation_runs WHERE org_id=? ORDER BY created_at DESC LIMIT 100', org.id),
+      ]);
+      const sessionMap = new Map();
+      const rememberSession = (sessionId, createdAt) => {
+        if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 2048) return;
+        const current = sessionMap.get(sessionId);
+        if (!current || String(createdAt) > current) sessionMap.set(sessionId, String(createdAt || ''));
+      };
+      for (const row of environments) rememberSession(row.provider_id, row.created_at);
+      for (const row of toolRuns) rememberSession(parseJson(row.output, {})?.sessionId, row.created_at);
+      for (const row of simulationRuns) {
+        const evidenceList = parseJson(row.evidence, []);
+        for (const evidence of Array.isArray(evidenceList) ? evidenceList : []) rememberSession(evidence?.replaySessionId, row.created_at);
+      }
+      const sessionIds = [...sessionMap].sort((left, right) => right[1].localeCompare(left[1])).map(([sessionId]) => sessionId);
+      const usage = await getSolariUsageSessions(apiKey, sessionIds);
       return sendJson(res, 200, { available: true, fetchedAt: now(), usage });
     } catch (error) {
       return sendJson(res, 200, { available: false, message: String(error.message || 'Solari provider usage is unavailable.').slice(0, 240) });

@@ -6,16 +6,18 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-auth-api-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'SOLARI_API_KEY', 'SOLARI_BROWSER_BASE_URL'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'auth-flow.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
 process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
+process.env.SOLARI_API_KEY = 'slr_test_usage_key';
+process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.test';
 
 const { handleHttpRequest } = await import('../server.mjs');
-const { closeDatabase } = await import('../lib/db.mjs');
+const { closeDatabase, now, run: runDb } = await import('../lib/db.mjs');
 
 after(async () => {
   await closeDatabase();
@@ -129,4 +131,46 @@ test('signup, invitation roles, EmployeeSpec creation, and protected API access 
 
   await request('POST', '/api/auth/logout', { cookie: managerCookie, body: {} });
   assert.equal((await request('GET', '/api/members', { cookie: managerCookie })).statusCode, 401);
+});
+
+test('Solari provider usage only fetches browser sessions owned by the requesting workspace', async () => {
+  const workspaces = [];
+  for (const [name, email] of [['First Owner', 'first-usage@example.test'], ['Second Owner', 'second-usage@example.test']]) {
+    const signup = await request('POST', '/api/auth/signup', {
+      body: { name, email, password: 'usage-password-123', organization: `${name} Workspace` },
+    });
+    assert.equal(signup.statusCode, 201, signup.body);
+    const cookie = sessionCookie(signup);
+    const identity = (await request('GET', '/api/auth/me', { cookie })).json();
+    workspaces.push({ cookie, orgId: identity.organization.id, userId: identity.user.id });
+  }
+
+  const sessionIds = ['provider-session:workspace-one', 'provider-session:workspace-two'];
+  for (const [index, workspace] of workspaces.entries()) {
+    await runDb(
+      'INSERT INTO environments(id,org_id,kind,provider_id,status,label,metadata,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      `env_usage_${index}`, workspace.orgId, 'browser', sessionIds[index], 'stopped', 'Usage scope test', '{}', workspace.userId, now(),
+    );
+  }
+
+  const originalFetch = globalThis.fetch;
+  const requestedPaths = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    requestedPaths.push(url.pathname);
+    const sessionId = decodeURIComponent(url.pathname.split('/').at(-1));
+    return new Response(JSON.stringify({ sessionId, billedCostUsd: 0.25 }), { headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    for (const [index, workspace] of workspaces.entries()) {
+      const response = await request('GET', '/api/analytics/solari-provider-usage', { cookie: workspace.cookie });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.json().available, true);
+      assert.deepEqual(response.json().usage.sessions.map((session) => session.sessionId), [sessionIds[index]]);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(requestedPaths, sessionIds.map((sessionId) => `/api/v1/usage/sessions/${encodeURIComponent(sessionId)}`));
 });
