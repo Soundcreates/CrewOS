@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
-import { provenanceForEditedFields } from 'solari-crew-core';
+import { formatMediaEvidence, memoryMediaType, provenanceForEditedFields } from 'solari-crew-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
 const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
@@ -186,6 +186,51 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   });
   assert.equal(jobDescriptionUpload.statusCode, 201, jobDescriptionUpload.body);
   assert.ok(jobDescriptionUpload.json().characters >= 20);
+
+  assert.deepEqual(memoryMediaType('whiteboard.PNG'), { kind: 'image', mimeType: 'image/png' });
+  assert.deepEqual(memoryMediaType('meeting.wav'), { kind: 'audio', mimeType: 'audio/wav' });
+  assert.equal(memoryMediaType('clip.mp4'), null);
+  assert.match(formatMediaEvidence('image', 'Quarterly revenue chart'), /^Image description:/);
+  const unsupportedMedia = await request('POST', '/api/documents', { cookie: ownerCookie, body: { filename: 'diagram.svg', contentBase64: Buffer.from('<svg/>').toString('base64') } });
+  assert.equal(unsupportedMedia.statusCode, 415);
+  const missingMediaKey = await request('POST', '/api/documents', { cookie: ownerCookie, body: { filename: 'diagram.png', contentBase64: Buffer.from('test-image').toString('base64') } });
+  assert.equal(missingMediaKey.statusCode, 503);
+
+  const priorMediaFetch = globalThis.fetch;
+  process.env.OPENAI_API_KEY = 'offline-media-test-key';
+  globalThis.fetch = async (input, options = {}) => {
+    const endpoint = String(input);
+    if (endpoint.endsWith('/chat/completions')) {
+      const requestBody = JSON.parse(options.body);
+      const imageUrl = requestBody.messages[1].content.find((item) => item.type === 'image_url')?.image_url.url;
+      assert.match(imageUrl || '', /^data:image\/png;base64,/);
+      return { ok: true, status: 200, json: async () => ({ model: 'gpt-4o-mini', usage: { prompt_tokens: 12, completion_tokens: 18, total_tokens: 30 }, choices: [{ message: { content: JSON.stringify({ description: 'A blue chart shows quarterly revenue rising 18 percent.' }) } }] }) };
+    }
+    if (endpoint.endsWith('/audio/transcriptions')) {
+      assert.equal(options.body.get('model'), 'whisper-1');
+      assert.equal(options.body.get('file').name, 'refund-review.wav');
+      return { ok: true, status: 200, json: async () => ({ text: 'Refunds above five hundred dollars require manager approval.' }) };
+    }
+    if (endpoint.endsWith('/embeddings')) return { ok: true, status: 200, json: async () => ({ model: 'text-embedding-3-small', data: [{ embedding: Array(1536).fill(0) }] }) };
+    throw new Error(`Unexpected media test request: ${endpoint}`);
+  };
+  try {
+    const imageMemoryUpload = await request('POST', '/api/documents', { cookie: ownerCookie, body: { filename: 'quarterly-chart.png', contentBase64: Buffer.from('test-image').toString('base64') } });
+    assert.equal(imageMemoryUpload.statusCode, 201, imageMemoryUpload.body);
+    const audioMemoryUpload = await request('POST', '/api/documents', { cookie: ownerCookie, body: { filename: 'refund-review.wav', contentBase64: Buffer.from('test-audio').toString('base64') } });
+    assert.equal(audioMemoryUpload.statusCode, 201, audioMemoryUpload.body);
+    const savedMediaMemories = (await request('GET', '/api/memories', { cookie: ownerCookie })).json();
+    const imageMemory = savedMediaMemories.find((item) => item.source === `document:${imageMemoryUpload.json().id}:quarterly-chart.png`);
+    const audioMemory = savedMediaMemories.find((item) => item.source === `document:${audioMemoryUpload.json().id}:refund-review.wav`);
+    assert.match(imageMemory?.body || '', /Image description:\nA blue chart shows quarterly revenue rising 18 percent\./);
+    assert.match(audioMemory?.body || '', /Audio transcript:\nRefunds above five hundred dollars require manager approval\./);
+    const removedMedia = await request('DELETE', `/api/documents/${imageMemoryUpload.json().id}`, { cookie: ownerCookie });
+    assert.equal(removedMedia.statusCode, 200, removedMedia.body);
+    assert.equal((await request('GET', '/api/memories', { cookie: ownerCookie })).json().some((item) => item.source === imageMemory.source), false);
+  } finally {
+    globalThis.fetch = priorMediaFetch;
+    delete process.env.OPENAI_API_KEY;
+  }
 
   const compilation = await request('POST', '/api/specs/compile', {
     cookie: ownerCookie,

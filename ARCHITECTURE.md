@@ -56,7 +56,7 @@ flowchart LR
 ### Shared core package
 
 - `lib/` builds as the standalone `solari-crew-core` npm package. It has no runtime dependencies and does not call the database, providers, network, or LLMs.
-- The package exports EmployeeSpec and provenance helpers, pure policy evaluation and tool catalogs, simulation scoring and simulated refund verification, meeting context and memory formatting, memory chunking and ranking, MCP/browser input checks, and workflow progress helpers.
+- The package exports EmployeeSpec and provenance helpers, pure policy evaluation and tool catalogs, simulation scoring and simulated refund verification, meeting context and memory formatting, media type/evidence helpers, memory chunking and ranking, MCP/browser input checks, and workflow progress helpers.
 - The frontend and backend import these functions by package name inside the npm workspace. `npm pack --workspace solari-crew-core` packages only the compiled JavaScript and type declarations for installation by another project.
 
 ### Workflow and policy path
@@ -86,7 +86,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |
 | 2D canvas renderer | Native Canvas 2D office renderer |
 | Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
-| Multimodal memory | Current memory stores text and embeddings; Solari recordings are replay evidence, not ingested memory, and image/audio/video ingestion is not implemented |
+| Multimodal memory | Supported images and audio are converted to source-labeled text and use the document memory provenance/retrieval path; originals are not retained, and video/Solari replay ingestion is not implemented |
 | WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
 | External MCP execution with verification | Discovery is available; a trusted operator verifier module is supported, but dispatch stays blocked until one is configured and independently verifies each action |
 

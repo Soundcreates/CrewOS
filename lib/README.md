@@ -11,6 +11,6 @@ import {
 } from 'solari-crew-core';
 ```
 
-The package exports EmployeeSpec construction and parsing, provenance checks, policy evaluation and the tool catalog, simulation scoring and simulated-refund verification, meeting context/memory formatting, memory chunking and ranking, MCP/browser input validation, and workflow progress helpers.
+The package exports EmployeeSpec construction and parsing, provenance checks, policy evaluation and the tool catalog, simulation scoring and simulated-refund verification, meeting context/memory formatting, media type/evidence helpers, memory chunking and ranking, MCP/browser input validation, and workflow progress helpers.
 
-Build from the repository root with `npm --workspace solari-crew-core run build`. The package publishes compiled ESM and TypeScript declarations from `build/`; `prepack` builds them automatically.
+Build from the repository root with `npm --workspace solari-crew-core run build`. Publish from the repository root with `npm publish --workspace solari-crew-core`; `prepack` builds the compiled ESM and TypeScript declarations from `build/` automatically. Consumers install it with `npm install solari-crew-core`.

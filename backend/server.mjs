@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { all, get, id, lockEmployee, lockOrganization, neonAuthBaseUrl, now, run, transaction } from './lib/db.mjs';
 import { APP_SESSION_COOKIE, neonAuthEndpoint, parseNeonAuthSession, rewriteNeonAuthCookie, stripApplicationSessionCookie } from './lib/neon-auth.mjs';
 import { useSecureCookie } from './lib/cookies.mjs';
-import { llmJson } from './lib/ai.mjs';
+import { describeImage, llmJson, transcribeAudio } from './lib/ai.mjs';
 import { indexPersistedMemory, persistMeetingMemoryRecord, retrieveMemories, storeMemory } from './build/memory.js';
 import { loadMcpPostconditionVerifier } from './lib/mcp-verifier.mjs';
 import {
@@ -17,7 +17,7 @@ import {
   compileSimulationPassIf, completedWorkflowSteps, executeSimulatedRefund,
   isActiveMeetingAssignee, normalizedEvidence, parseEmployeeCapabilities, passIfMatches,
   PolicyValidationError, provenanceForDraft, provenanceSupportsField, simulationActionPasses,
-  TOOL_CATALOG, verifySandboxEcho, verifySimulatedRefund, workflowProgress,
+  TOOL_CATALOG, verifySandboxEcho, verifySimulatedRefund, workflowProgress, formatMediaEvidence, memoryMediaType,
 } from 'solari-crew-core';
 import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
@@ -1874,25 +1874,39 @@ async function handleRequest(req, res) {
     requireRole(context, 'manager');
     const filename = basename(cleanString(body.filename, 'File name', 180));
     const suffix = extname(filename).toLowerCase();
-    if (!['.pdf', '.docx', '.txt', '.md'].includes(suffix)) throw new HttpError(415, 'Upload a PDF, DOCX, TXT, or Markdown document.');
+    const media = memoryMediaType(filename);
+    if (!['.pdf', '.docx', '.txt', '.md'].includes(suffix) && !media) throw new HttpError(415, 'Upload a PDF, DOCX, TXT, Markdown file, supported image, or supported audio file.');
     if (typeof body.contentBase64 !== 'string' || body.contentBase64.length > 10 * 1024 * 1024 || !/^[a-zA-Z0-9+/=\r\n]+$/.test(body.contentBase64)) throw new HttpError(413, 'Document must be a valid base64 file under 7.5 MB.');
     const bytes = Buffer.from(body.contentBase64, 'base64');
     if (!bytes.length || bytes.length > 7.5 * 1024 * 1024) throw new HttpError(413, 'Document must be under 7.5 MB.');
-    const tempDir = mkdtempSync(join(tmpdir(), 'crewos-doc-'));
-    const pathOnDisk = join(tempDir, `upload${suffix}`);
     let extracted;
-    try {
-      const { writeFileSync } = await import('node:fs');
-      writeFileSync(pathOnDisk, bytes, { mode: 0o600, flag: 'wx' });
-      const result = spawnSync(process.env.PYTHON || 'python3', [join(BACKEND_ROOT, 'scripts/extract-document.py'), pathOnDisk], { encoding: 'utf8', maxBuffer: 3 * 1024 * 1024, timeout: 30000 });
-      if (result.error || result.status !== 0) throw new HttpError(422, suffix === '.pdf' || suffix === '.docx' ? 'Could not extract text. Check that the document is readable.' : 'Could not read this document.');
-      extracted = String(result.stdout || '').trim();
-    } finally { rmSync(tempDir, { recursive: true, force: true }); }
-    if (extracted.length < 20) throw new HttpError(422, 'The document has no readable text.');
+    if (media) {
+      const apiKey = await getSecret(org.id, 'openai');
+      if (!apiKey) throw new HttpError(503, 'Configure OpenAI before indexing image or audio files.');
+      try {
+        const text = media.kind === 'image'
+          ? await describeImage(bytes, media.mimeType, apiKey, usageRecorder(org.id, 'memory.image_analysis'))
+          : await transcribeAudio(bytes, filename, apiKey);
+        extracted = formatMediaEvidence(media.kind, text);
+      } catch {
+        throw new HttpError(502, `Could not analyze this ${media.kind} with the configured OpenAI service.`);
+      }
+    } else {
+      const tempDir = mkdtempSync(join(tmpdir(), 'crewos-doc-'));
+      const pathOnDisk = join(tempDir, `upload${suffix}`);
+      try {
+        const { writeFileSync } = await import('node:fs');
+        writeFileSync(pathOnDisk, bytes, { mode: 0o600, flag: 'wx' });
+        const result = spawnSync(process.env.PYTHON || 'python3', [join(BACKEND_ROOT, 'scripts/extract-document.py'), pathOnDisk], { encoding: 'utf8', maxBuffer: 3 * 1024 * 1024, timeout: 30000 });
+        if (result.error || result.status !== 0) throw new HttpError(422, suffix === '.pdf' || suffix === '.docx' ? 'Could not extract text. Check that the document is readable.' : 'Could not read this document.');
+        extracted = String(result.stdout || '').trim();
+      } finally { rmSync(tempDir, { recursive: true, force: true }); }
+    }
+    if (extracted.length < (media ? 1 : 20)) throw new HttpError(422, 'The file has no readable text.');
     const storedText = extracted.slice(0, 500000);
     const passages = chunks(storedText);
     const documentId = id('doc');
-    const mime = suffix === '.pdf' ? 'application/pdf' : suffix === '.docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : suffix === '.md' ? 'text/markdown' : 'text/plain';
+    const mime = media?.mimeType || (suffix === '.pdf' ? 'application/pdf' : suffix === '.docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : suffix === '.md' ? 'text/markdown' : 'text/plain');
     (await run('INSERT INTO documents(id,org_id,filename,mime_type,extracted_text,created_by,created_at) VALUES(?,?,?,?,?,?,?)', documentId, org.id, filename, mime, storedText, user.id, now()));
     for (const [index, part] of passages.entries()) {
       await storeMemory({ orgId: org.id, kind: 'semantic', title: `${filename} · passage ${index + 1}`, body: part, source: `document:${documentId}:${filename}`, confidence: 1, apiKey: (await getSecret(org.id, 'openai')), onUsage: usageRecorder(org.id, 'memory.embedding') });

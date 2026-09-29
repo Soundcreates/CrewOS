@@ -3,6 +3,7 @@ export * from './employee-spec-draft.js';
 export * from './meetings.mjs';
 export * from './mcp-schema.mjs';
 export * from './memory-utils.js';
+export * from './media.js';
 export * from './policy.js';
 export * from './simulation-scoring.js';
 export * from './simulation-tools.js';
