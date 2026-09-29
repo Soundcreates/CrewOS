@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const root = process.cwd();
+const migrationVersions = [
+  'core-schema',
+  'workflow-and-suite-columns',
+  'numeric-simulated-refunds',
+  'ownership-and-coworker-invariants',
+  'simulation-version-backfill',
+];
+
+function initializeDatabase(filename) {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { all, closeDatabase } from './lib/db.mjs';
+    const rows = await all('SELECT version,name FROM schema_migrations ORDER BY version');
+    await closeDatabase();
+    console.log(JSON.stringify(rows));
+  `], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_FILE: filename, DATABASE_URL: '', NODE_ENV: 'test' },
+  });
+  return result;
+}
+
+function createLegacyDatabase(filename, { duplicatePreMeeting = false } = {}) {
+  const legacy = new DatabaseSync(filename);
+  legacy.exec(`
+    CREATE TABLE organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE memberships (org_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(org_id,user_id));
+    CREATE TABLE employees (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, department TEXT NOT NULL DEFAULT 'Operations', state TEXT NOT NULL DEFAULT 'draft', avatar TEXT NOT NULL DEFAULT '◉', x REAL NOT NULL DEFAULT 0.3, y REAL NOT NULL DEFAULT 0.5, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE workflows (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, employee_id TEXT NOT NULL, created_by TEXT NOT NULL, goal TEXT NOT NULL, status TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '[]', step_index INTEGER NOT NULL DEFAULT 0, result TEXT, error TEXT, input_requests TEXT NOT NULL DEFAULT '{}', input_responses TEXT NOT NULL DEFAULT '{}', started_at TEXT, finished_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE simulations (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, scenario TEXT NOT NULL, rubric TEXT NOT NULL, threshold REAL NOT NULL DEFAULT 0.8, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE simulation_runs (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, simulation_id TEXT NOT NULL, employee_id TEXT NOT NULL, spec_version INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, score REAL NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0, evidence TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, finished_at TEXT);
+    CREATE TABLE simulated_refunds (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, workflow_id TEXT NOT NULL, step_index INTEGER NOT NULL, employee_id TEXT NOT NULL, case_id TEXT NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'simulated', created_at TEXT NOT NULL);
+    CREATE TABLE tool_runs (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, workflow_id TEXT, step_index INTEGER, tool TEXT NOT NULL, input TEXT NOT NULL, output TEXT, duration_ms INTEGER, status TEXT NOT NULL DEFAULT 'started', created_at TEXT NOT NULL);
+    CREATE TABLE coworkers (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, employee_id TEXT, name TEXT NOT NULL, role TEXT NOT NULL, expertise TEXT NOT NULL DEFAULT '[]', summary TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE meetings (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, title TEXT NOT NULL, agenda TEXT NOT NULL DEFAULT '[]', participant_ids TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'scheduled', decisions TEXT NOT NULL DEFAULT '[]', created_by TEXT NOT NULL, starts_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE agent_messages (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, meeting_id TEXT, from_employee_id TEXT, to_employee_id TEXT, body TEXT NOT NULL, evidence_ids TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL);
+  `);
+  const timestamp = '2026-01-01T00:00:00.000Z';
+  legacy.prepare('INSERT INTO organizations VALUES(?,?,?)').run('org_legacy', 'Legacy', timestamp);
+  legacy.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run('user_legacy', 'Legacy user', 'legacy@example.test', 'salt', 'hash', timestamp);
+  legacy.prepare('INSERT INTO memberships VALUES(?,?,?,?)').run('org_legacy', 'user_legacy', 'owner', timestamp);
+  legacy.prepare('INSERT INTO employees(id,org_id,name,title,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('emp_legacy', 'org_legacy', 'Legacy employee', 'Support', timestamp, timestamp);
+  legacy.prepare('INSERT INTO workflows(id,org_id,employee_id,created_by,goal,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run('wf_legacy', 'org_legacy', 'emp_legacy', 'user_legacy', 'legacy run', 'completed', timestamp, timestamp);
+  legacy.prepare('INSERT INTO simulations(id,org_id,name,description,scenario,rubric,threshold,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run('sim_legacy', 'org_legacy', 'Legacy suite', 'Original suite', '{"steps":["verify"]}', '{"score":1}', 0.9, 'user_legacy', timestamp, timestamp);
+  legacy.prepare('INSERT INTO simulation_runs(id,org_id,simulation_id,employee_id,status,created_at) VALUES(?,?,?,?,?,?)').run('run_legacy', 'org_legacy', 'sim_legacy', 'emp_legacy', 'completed', timestamp);
+
+  if (duplicatePreMeeting) {
+    legacy.prepare('INSERT INTO meetings(id,org_id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('meeting_legacy', 'org_legacy', 'Legacy meeting', 'user_legacy', timestamp, timestamp);
+    const insertMessage = legacy.prepare('INSERT INTO agent_messages(id,org_id,meeting_id,from_employee_id,body,kind,created_at) VALUES(?,?,?,?,?,?,?)');
+    insertMessage.run('message_1', 'org_legacy', 'meeting_legacy', 'emp_legacy', 'first', 'pre_meeting', timestamp);
+    insertMessage.run('message_2', 'org_legacy', 'meeting_legacy', 'emp_legacy', 'second', 'pre_meeting', timestamp);
+  }
+  legacy.close();
+}
+
+test('fresh startup records ordered migrations and reruns without changing history', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-db-migrations-'));
+  const filename = join(directory, 'fresh.sqlite');
+  try {
+    const first = initializeDatabase(filename);
+    assert.equal(first.status, 0, first.stderr);
+    assert.deepEqual(JSON.parse(first.stdout), migrationVersions.map((name, index) => ({ version: index + 1, name })));
+
+    const second = initializeDatabase(filename);
+    assert.equal(second.status, 0, second.stderr);
+    assert.deepEqual(JSON.parse(second.stdout), JSON.parse(first.stdout));
+
+    const database = new DatabaseSync(filename);
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coworker_relationships'").get());
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_memberships_single_owner'").get());
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('legacy SQLite schema upgrades columns and snapshots existing simulation runs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-db-upgrade-'));
+  const filename = join(directory, 'legacy.sqlite');
+  try {
+    createLegacyDatabase(filename);
+    const result = initializeDatabase(filename);
+    assert.equal(result.status, 0, result.stderr);
+
+    const database = new DatabaseSync(filename);
+    const columns = (table) => database.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name);
+    assert.ok(columns('employees').includes('profile_id'));
+    assert.ok(columns('workflows').includes('worker_id'));
+    assert.ok(columns('workflows').includes('lease_expires_at'));
+    assert.ok(columns('simulations').includes('version'));
+    assert.ok(columns('simulation_runs').includes('suite_snapshot'));
+    assert.ok(columns('tool_runs').includes('retry_at'));
+    const snapshot = JSON.parse(database.prepare('SELECT suite_snapshot FROM simulation_runs WHERE id=?').get('run_legacy').suite_snapshot);
+    assert.deepEqual(snapshot, {
+      version: 1,
+      name: 'Legacy suite',
+      description: 'Original suite',
+      scenario: { steps: ['verify'] },
+      rubric: { score: 1 },
+      threshold: 0.9,
+    });
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM simulation_versions WHERE simulation_id=?').get('sim_legacy').count, 1);
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('failed invariant migration rolls back its DDL and is not recorded as applied', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-db-migration-rollback-'));
+  const filename = join(directory, 'legacy.sqlite');
+  try {
+    createLegacyDatabase(filename, { duplicatePreMeeting: true });
+    const result = initializeDatabase(filename);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /idx_agent_pre_meeting_once|UNIQUE constraint failed/);
+
+    const database = new DatabaseSync(filename);
+    assert.deepEqual(database.prepare('SELECT version FROM schema_migrations ORDER BY version').all().map((row) => row.version), [1, 2, 3]);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='idx_memberships_single_owner'").get().count, 0);
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

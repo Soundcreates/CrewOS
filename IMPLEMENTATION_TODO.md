@@ -7,9 +7,9 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Inspect repository history; this worktree had no commits and all project files were untracked.
 - [x] Commit local database, build output, and secret-file ignore rules (`aaf8281`).
 - [x] Commit the research report, architecture, scope checklist, README, and demo guide (`0acf0dc`).
-- [~] Commit the initial application baseline (Node API, React/Vite dashboard, TypeScript modules, and tests) as a focused code change.
+- [x] Commit the initial application baseline (Node API, React/Vite dashboard, TypeScript modules, and tests) as a focused code change.
 - [x] Build the React/Vite dashboard; the full local test command also passes through the TypeScript and Vite production builds (29 Node tests).
-- [ ] Commit the TypeScript migrations and report-gap fixes in focused follow-up changes.
+- [~] Policy and memory TypeScript migrations are part of the tested app baseline; remaining report parity fixes will be committed as focused follow-ups.
 - [x] Update the architecture and README with the root-level Vite config, React entry point, and generated bundle path.
 - [ ] Review commit history and confirm runtime data and secrets remain untracked.
 
