@@ -376,6 +376,15 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(delegatedCompletion.status, 'completed', delegatedCompletion.error || JSON.stringify(delegatedCompletion));
   assert.equal(delegatedCompletion.result.verified, true);
   assert.equal(delegatedCompletion.plan[0].tool, 'payments.refund');
+  const employeeMetrics = (await request('GET', '/api/employees', { cookie: ownerCookie })).json();
+  const requesterMetrics = employeeMetrics.find((employee) => employee.id === employees[0].id);
+  const recipientMetrics = employeeMetrics.find((employee) => employee.id === employees[1].id);
+  assert.equal(requesterMetrics.resolvedTasks, 0);
+  assert.equal(requesterMetrics.taskSuccessRate, null);
+  assert.equal(recipientMetrics.completedTasks, 1);
+  assert.equal(recipientMetrics.failedTasks, 0);
+  assert.equal(recipientMetrics.resolvedTasks, 1);
+  assert.equal(recipientMetrics.taskSuccessRate, 100);
   const duplicateAcceptance = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
   assert.equal(duplicateAcceptance.statusCode, 409);
 
