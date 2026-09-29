@@ -116,6 +116,20 @@ async function waitForWorkflow(cookie, workflowId, timeoutMs = 5000) {
   assert.fail(`workflow did not reach a terminal state within ${timeoutMs}ms: ${JSON.stringify(workflow)}`);
 }
 
+async function waitForMemory(cookie, query, employeeId, source, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  let memories = [];
+  while (Date.now() < deadline) {
+    const response = await request('GET', `/api/memory/search?q=${encodeURIComponent(query)}&employeeId=${encodeURIComponent(employeeId)}`, { cookie });
+    assert.equal(response.statusCode, 200, response.body);
+    memories = response.json();
+    const memory = memories.find((item) => item.source === source);
+    if (memory) return memory;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`memory ${source} was not retrievable within ${timeoutMs}ms: ${JSON.stringify(memories)}`);
+}
+
 test('offline hiring, refund probation, deployment, meeting outcome, and tenant isolation work end to end', async () => {
   const ownerSignup = await request('POST', '/api/auth/signup', {
     body: { name: 'Workspace Owner', email: 'flow-owner@example.test', password: 'owner-password-123', organization: 'Hire Meeting Flow' },
@@ -244,6 +258,8 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.deepEqual(new Set(persistedMeeting.json().decisions.positions.map((position) => position.employeeId)), new Set(employees.map((employee) => employee.id)));
   assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'pre_meeting').length, 2);
   assert.equal(persistedMeeting.json().messages.filter((message) => message.kind === 'meeting_turn').length, 2);
+  const priorMeetingMemory = (await request('GET', '/api/memories', { cookie: ownerCookie })).json().find((memory) => memory.kind === 'meeting' && memory.source === `meeting:${scheduled.json().id}`);
+  assert.ok(priorMeetingMemory, 'completed meeting should persist a source-grounded meeting memory');
 
   const followupActions = await Promise.all(employees.map(async (employee, index) => request('POST', `/api/meetings/${scheduled.json().id}/actions`, {
     cookie: ownerCookie,
@@ -275,6 +291,11 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
     assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
     assert.equal(workflow.result.steps[0].evidence.amount, 500);
     assert.equal(workflow.result.steps[0].evidence.caseId, `FOLLOWUP-500-${index + 1}`);
+    const memory = await waitForMemory(ownerCookie, `FOLLOWUP-500-${index + 1}`, employees[index].id, `workflow:${workflow.id}`);
+    assert.equal(memory.kind, 'episodic');
+    assert.equal(memory.title, workflow.goal.slice(0, 160));
+    assert.match(memory.body, /Outcome: verified\./);
+    assert.match(memory.body, new RegExp(`FOLLOWUP-500-${index + 1}`));
   }
 
   const persistedAction = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
@@ -289,6 +310,21 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   for (const [index, workflow] of workflows.entries()) {
     assert.ok(refunds.json().some((refund) => refund.workflow_id === workflow.id && refund.case_id === `FOLLOWUP-500-${index + 1}` && Number(refund.amount) === 500 && refund.status === 'simulated'));
   }
+
+  const followupMeeting = await request('POST', '/api/meetings', {
+    cookie: ownerCookie,
+    body: {
+      title: 'Refund policy readiness follow-up',
+      agenda: ['Review the outcome of Refund policy readiness and complete pending refund actions.'],
+      participantIds: employees.map((employee) => employee.id),
+      startsAt: new Date(Date.now() + 172_800_000).toISOString(),
+    },
+  });
+  assert.equal(followupMeeting.statusCode, 201, followupMeeting.body);
+  const followupBriefs = await request('POST', `/api/meetings/${followupMeeting.json().id}/prepare`, { cookie: ownerCookie, body: {} });
+  assert.equal(followupBriefs.statusCode, 200, followupBriefs.body);
+  assert.equal(followupBriefs.json().briefs.length, 2);
+  assert.ok(followupBriefs.json().briefs.every((brief) => brief.memoryIds.includes(priorMeetingMemory.id)), 'each prepared brief should retrieve the prior meeting memory');
 
   const otherSignup = await request('POST', '/api/auth/signup', {
     body: { name: 'Other Owner', email: 'other-owner@example.test', password: 'other-password-123', organization: 'Separate Workspace' },
