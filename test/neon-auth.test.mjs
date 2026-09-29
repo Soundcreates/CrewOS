@@ -15,6 +15,7 @@ test('Neon Postgres and Auth URLs must identify the same branch and database', (
   assert.equal(validateNeonBranchPair(databaseUrl, authUrl).href, authUrl);
   assert.throws(() => validateNeonBranchPair(databaseUrl, 'https://ep-preview.neonauth.us-east-2.aws.neon.tech/neondb/auth'), /same Neon branch and database/);
   assert.throws(() => validateNeonBranchPair(databaseUrl, 'https://ep-main.neonauth.us-east-2.aws.neon.tech/otherdb/auth'), /same Neon branch and database/);
+  assert.throws(() => validateNeonBranchPair('postgresql://app:secret@db.example.test/neondb', 'https://auth.example.test/neondb/auth'), /same Neon branch and database/);
 });
 
 test('Neon Auth session parsing accepts valid identities and rejects incomplete or unverified users', () => {
