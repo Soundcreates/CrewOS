@@ -1,0 +1,85 @@
+# CrewOS architecture
+
+This describes the architecture in the current worktree. The research report contains a proposed destination stack; it is not a description of the implementation below.
+
+## Report target architecture
+
+The report's destination is a TypeScript/Node control plane, durable agent workflows, a guarded Solari execution plane, and a React dashboard. This diagram describes that target; the next section shows what the code currently runs.
+
+```mermaid
+flowchart LR
+  UI[React or Next dashboard\n2D canvas office] <-->|JSON HTTP and WebSocket| Control[TypeScript Node control plane\nAuth · EmployeeSpec · API · context]
+  Clients[CLI and MCP callers] -->|HTTP and JSON-RPC Tasks| Control
+  Control --> DB[(PostgreSQL\nstructured data and audit events)]
+  Control --> Vector[(Pinecone or Chroma\nsemantic memory)]
+  Control --> Durable[Temporal or equivalent\ndurable workflows]
+  Durable --> Runtime[Agent runtime\nplanner · policy · executor · verifier · memory]
+  Runtime --> Gateway[Policy-enforced MCP tool gateway]
+  Gateway --> Solari[Solari isolated browser · sandbox · desktop]
+  Gateway --> Services[External services\nJira · Slack · internal APIs]
+  Runtime <--> DB
+  Runtime <--> Vector
+```
+
+## Current system
+
+```mermaid
+flowchart LR
+  Browser[Browser UI\nHTML · CSS · vanilla JavaScript] -->|same-origin JSON HTTP| App[Node.js 22 service\nserver.mjs]
+  Browser <-->|authenticated WebSocket\n/api/live| App
+  Cli[Node SDK and CLI] -->|HTTP API| App
+  McpCaller[MCP client] -->|JSON-RPC and Tasks\n/mcp| App
+
+  App --> DbLayer[lib/db.mjs]
+  DbLayer --> Sqlite[(SQLite\nlocal development)]
+  DbLayer --> Postgres[(PostgreSQL\nrequired in production)]
+  App --> Memory[lib/memory.mjs]
+  Memory --> Sqlite
+  Memory -. optional vectors .-> Pinecone[(Pinecone)]
+  App --> OpenAI[OpenAI API\nplanning · drafting · embeddings]
+  App --> Solari[Solari SDKs\nbrowser · desktop · sandbox]
+  App --> Jira[Jira Cloud\nOAuth integration]
+  App --> ExternalMcp[Workspace MCP servers]
+```
+
+### Application and UI
+
+- `server.mjs` is the Node.js 22+ ESM application. It uses Node's HTTP server directly; API routing, authentication, RBAC, workflow orchestration, policy checks, verification, and static asset delivery live in this service.
+- `public/index.html`, `public/app.js`, and `public/styles.css` implement the manager and employee workspace with plain browser JavaScript. `public/live.html` and `public/live.js` provide the desktop viewer. There is no React/Next app or frontend build step.
+- The browser calls same-origin `/api/*` routes. `/api/live` sends authenticated workspace change notifications over WebSocket; desktop video uses the Solari stream path through the live viewer.
+- The Node SDK in `lib/client.mjs` and `bin/crewos.mjs` use the same authenticated HTTP API. `/mcp` exposes the MCP JSON-RPC endpoint and Tasks extension.
+
+### Workflow and policy path
+
+1. A manager or MCP caller submits a task.
+2. `server.mjs` loads the versioned EmployeeSpec, org-scoped memory, and granted tool catalog, then asks the planner for proposed steps when an OpenAI key is available.
+3. The policy layer checks every proposed action. Denials stop the workflow; approval-required actions pause for manager input.
+4. The executor routes approved calls to a built-in provider or a registered MCP server. The verifier records observed results; verified completions and recorded terminal failures can become separately typed episodic memories.
+5. Events, tool runs, approvals, task status, simulation snapshots, and memory records are persisted in the database.
+
+The queue is implemented in this application, not Temporal. Workers poll the database, claim workflows with expiring leases, heartbeat while running, persist each verified step with the workflow cursor, and retry bounded safe steps. Concurrency is capped per server process. Browser objects for active workflows are held in a process-local map, so active browser work is not yet a stateless multi-host service.
+
+### Persistence and integrations
+
+- `lib/db.mjs` uses Node's built-in SQLite for local development and the installed `pg` pool when `DATABASE_URL` is set. Production startup requires `DATABASE_URL`. SQL translation and transaction handling are in the same module.
+- Employee specs, versions, workflow/task state, events, integrations, meetings, simulations, and relational memory are stored in SQLite or PostgreSQL.
+- Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenAI embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
+- Solari handles isolated browser, desktop, and sandbox execution. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
+
+## Difference from the report's proposal
+
+| Report proposal | Current implementation |
+| --- | --- |
+| TypeScript / Node.js | Node.js ESM JavaScript (`.mjs`) with the EmployeeSpec contract and runtime builder in `src/employee-spec.ts`, compiled to ESM before npm start/dev/test; other backend modules remain JavaScript |
+| PostgreSQL as the structured database | PostgreSQL required in production; SQLite local only; live acceptance remains open |
+| Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `server.mjs` |
+| React or Next.js dashboard | Static HTML, CSS, and vanilla JavaScript |
+| 2D canvas renderer | DOM/CSS office view and animations |
+| Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
+| WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
+
+These differences keep local development runnable with few services. They do not imply the report's live, concurrency, production, or deployment gates have passed. PostgreSQL runtime acceptance, external-provider acceptance, stress testing, and production deployment remain open.
+
+## Local startup
+
+Run `npm start` with Node.js 22.5 or newer. SQLite is created under `./data` by default. See [README.md](README.md) for optional environment variables, provider setup, and the local demo.

@@ -1,0 +1,92 @@
+# Report implementation checklist
+
+Source: `deep-research-report (3).md`. Keep the full nine-phase scope active until every phase has implementation evidence.
+
+## Commit cadence
+
+- [x] Inspect repository history; this worktree had no commits and all project files were untracked.
+- [x] Commit local database, build output, and secret-file ignore rules (`aaf8281`).
+- [~] Add the existing implementation through focused documentation, backend, frontend, and follow-up feature commits.
+- [ ] Review commit history and confirm runtime data and secrets remain untracked.
+
+- [x] Read the report and inspect the starting worktree.
+- [~] Phase 1: local auth, organizations, owner/admin/manager/member roles, ownership transfer, persistent entities, employee specs with manager-only soft archive, and the asynchronous PostgreSQL adapter are implemented; multi-tenant and live PostgreSQL acceptance remain open.
+- [~] Phase 2: Solari browser open/read/interact, evidence-only headless sandbox echo, desktop commands, profiles, policy tools, live view, browser replay, and desktop recording replay are implemented; the SDK does not support headless sandbox recordings, and live interaction plus the <2s launch/replay gates remain open.
+- [~] Phase 3: planner, policy checks, executor, verifier, inbound and outbound MCP request/response audit events, a manager-only external MCP connection registry/client, encrypted bearer tokens, validated discovered/grantable tool schemas, approval-first policies, MCP Tasks polling/input/cancellation, simulated refund, Jira Cloud OAuth create/delete, database-backed leases, bounded retries for safe steps, per-step verified result persistence, reconciliation for uncertain effects, adaptive browser replanning, and Jira UI issue read-back are implemented. Successful MCP read-only calls can pass verification; side-effecting MCP calls fail closed until an independent postcondition verifier is configured. Browser/Jira, external MCP, and policy acceptance remain open.
+- [~] Phase 4: Pinecone retrieval, org namespaces, SQLite ID/provenance lookup, legacy-vector migration, typed source verification, authority ranking, org-scoped coworker relationship storage/UI, synchronized L5 coworker profiles, and success/failure episodic workflow outcomes are implemented; live retrieval quality remains open.
+- [~] Phase 5: PDF/DOCX extraction, LLM spec drafting, field-level source citations with excerpt validation, manager-edit provenance, immutable versions, field-level edit diff, and evidence-backed ungranted tool recommendations exist; validate against sample job descriptions and provenance quality.
+- [~] Phase 6: single- and multi-action suite create/edit, policy scoring, AI scenario drafts, planner-driven execution for built-in and connected MCP tools, fresh Solari execution with a shared browser session, applied initial state/events, deterministic rubric checks, and immutable suite snapshots are implemented; runtime evidence/replay acceptance remains open.
+- [~] Phase 7: office layout, coworker directory, live activity states, desktop viewing/replay, meeting-room view, participant movement, activity animations, manager room/desk assignment, and task success-rate display exist; runtime behavior remains unverified.
+- [~] Phase 8: scheduling, private briefs sent only to each participant's independent model request, source-grounded pre-meeting agent discussion, persisted in-meeting state, structured positions, decisions, action items, bounded meeting context in follow-up goals, and memory exist; open actions can be reassigned to a deployed employee before follow-up; validate cross-agent execution.
+- [~] Phase 9: tool/token analytics, configurable model cost estimates, internal Solari call/session/launch proxies, manager-visible provider-billed Solari session usage, a Node SDK/CLI, and optional distinct-model grading exist; live provider usage/grade, concurrency/stress, demo, and deployment evidence remain open.
+
+## Report technology alignment
+
+- [~] EmployeeSpec now has a typed runtime contract and builder compiled to Node-compatible ESM before npm start/dev/test; remaining backend services are JavaScript, so the full TypeScript migration is incomplete.
+- [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
+- [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
+- [ ] Dashboard is vanilla JavaScript; the report specifies React or Next.js.
+- [~] Office view now renders through native Canvas 2D, with manager drag/resize/edit, reduced-motion handling, live movement, and keyboard/screen-reader directory controls; browser-level interaction acceptance remains open.
+
+These are implementation-scope items, not just documentation differences. Keep them open until the corresponding architecture is implemented and verified.
+- [x] Add local launch and scope documentation in `README.md`.
+- [x] Implement manager-only, read-only live desktop viewing.
+- [x] Show a read-only, refreshed screenshot of an active workflow browser to same-workspace managers; retain the recorded replay after task completion.
+- [x] Derive office avatar activity from active workflows, approvals, and prepared meetings.
+- [x] Render prepared meetings in the office and move participants into the configured meeting/review room.
+- [x] Generate pre-meeting agent messages from each participant’s own brief, with evidence filtering and per-participant idempotency.
+- [x] Turn meeting actions assigned to active employees into policy-gated workflows and link those workflows back to the action items.
+- [x] Generate one-tool policy scenario drafts from an employee’s granted tools; let managers review and edit the draft before saving.
+- [x] Show field-level before/after changes while a manager edits an employee spec.
+- [x] Animate office avatars by activity and glide them between desks and meeting rooms on live refresh.
+- [x] Connect Jira Cloud through CSRF-bound OAuth, encrypt and rotate refresh tokens, select an authorized project, and route issue create/delete through the policy-gated executor and verifier.
+- [x] Execute allowed Solari simulation actions in a fresh browser, sandbox, or desktop; expose browser replay through manager-only evidence links.
+- [x] Have the employee planner propose each scenario action before scoring it; record planner mode, exact input match, and unexpected extra actions.
+- [x] Add Pinecone semantic retrieval by organization namespace with employee filtering, safe SQLite fallback, a legacy-vector migration command, and local/Pinecone candidate merging.
+- [x] Run JavaScript syntax checks on the server, library modules, and browser app.
+- [x] Claim workflow execution with database leases, bounded worker concurrency, heartbeats, and stale-lease recovery; preserve step-level reconciliation to prevent replaying uncertain external actions.
+- [x] Let only the current workspace owner transfer ownership to another member; atomically demote the previous owner to admin and record the transfer.
+- [x] Convert all database callers to async while keeping SQLite support and adding PostgreSQL schema/pool support.
+- [x] Review cross-dialect SQL, transaction boundaries, async callbacks, and error handling; PostgreSQL runtime acceptance remains open.
+- [x] Add bounded, delayed recovery for read-only retryable workflow steps while keeping uncertain side effects behind reconciliation; runtime recovery evidence remains open.
+- [x] Enforce a single workspace owner in the database and make invitation acceptance and concurrent ownership transfer atomic; reviewed and syntax-checked, with runtime concurrency acceptance pending.
+- [x] Add the report’s employee/task success percentage to the overview dashboard; implementation is syntax-checked, with runtime acceptance pending.
+- [x] Complete manager-only add/edit/delete, drag, and resize controls for office rooms and desks; implementation is syntax-checked, with runtime acceptance pending.
+- [x] Close the simulation code gaps for applied initial state/events, deterministic rubric scoring, and reproducible suite versions.
+- [x] Add memory source verification and authority-aware retrieval ranking; typed document/workflow/meeting claims are checked against org-scoped records.
+- [x] Add org-scoped coworker relationship persistence with manager-only CRUD and directory display.
+- [x] Include L5 coworker profiles and relationship summaries in task context lookup; retrieval quality still needs runtime validation.
+- [x] Synchronize an AI coworker’s name, role, expertise, and mission/responsibilities summary whenever its EmployeeSpec is versioned.
+- [x] Add manager-only soft archive for employees, preserving immutable spec/history and preventing new simulation, deployment, or live-task use.
+- [x] Suggest catalog-valid tools from cited source excerpts without granting them; manager-selected EmployeeSpec grants remain authoritative.
+- [x] Feed browser observations into bounded continuation planning, revalidate tool grants, and keep policy/approval checks on every generated action.
+- [x] Verify Jira issue creation through the browser by reading back the visible issue key through the authorized Jira API.
+- [x] Reuse and close one browser context per simulation run so browser interactions can follow browser opens; accept replay links from open and interact evidence.
+- [x] Persist desktop recording URLs server-side and expose manager-only stopped-session replay redirects without returning signed URLs in the environment list.
+- [x] Persist an `in_meeting` state while the moderator runs, recover failed meetings to briefing, and pass bounded, explicit agenda/position/decision context to queued follow-up tasks.
+- [x] Assign office desks to employees through manager UI and show their assigned positions when idle; meeting position takes priority.
+- [x] Report Solari call, session, and launch timing proxies as internal usage, separate from provider-billed cost.
+- [x] Keep document memory passages within the exact text stored for their source, including the 500,000-character ingestion cap.
+- [x] Register public HTTPS MCP servers per workspace, encrypt optional bearer tokens, discover and validate schemas, pin each outbound request to its checked public DNS results, default new tools to manager approval, route granted calls through the gateway, and persist/poll/update/cancel external MCP Tasks; live provider and policy acceptance remains open.
+- [x] Reject malformed or unsupported external MCP argument schemas and require object-shaped manager responses for external task input; focused tests pass.
+- [x] Bound retrieved memory in planning and meeting contexts, label procedural memories for planning, and give external tool schemas a compact planner representation; runtime retrieval quality remains open.
+- [x] Measure Solari launch timing at environment/browser/sandbox creation instead of including later page or command execution.
+- [x] Add a configured Solari browser-interaction exercise alongside the existing Jira API tool to the demo guide; execution still needs Solari/Jira setup.
+- [x] Persist verified workflow step results alongside the resume cursor so a recovered worker preserves prior evidence in the completed result.
+- [x] Add focused policy, transaction, refund-precision, memory provenance, workflow recovery, meeting assignment, Solari usage response, external MCP schema/DNS-guard, and EmployeeSpec contract tests.
+- [ ] Add/run end-to-end and concurrency checks when services are available.
+- [x] Add a guarded concurrent-workflow acceptance harness using only the internal simulated refund tool; the live concurrency run has not been performed.
+- [x] Add a reproducible hire-through-meeting manual demo guide; the source report references an MVP demo section but does not define its scenario.
+- [x] Document the as-built architecture and identify where the implementation differs from the report's proposed stack.
+- [x] Move final normalized EmployeeSpec construction into a typed TypeScript runtime module and add a focused contract/build check; broader backend TypeScript migration remains open.
+- [x] Store failed workflow outcomes and attempted tool/status summaries as episodic memories; validate failure source against the org-scoped failed workflow and recorded reason.
+- [x] Give the independent evaluator a separate bounded memory reference slice; memories can clarify terminology but cannot serve as proof.
+- [x] Let managers reassign unstarted meeting actions from inactive employees to a deployed employee before creating follow-up workflows.
+- [x] Document the recorded Solari desktop command demo and the provider limit on headless sandbox playback.
+- [x] Allow simulations to include currently connected external MCP tools for policy-only scoring; simulation runs do not invoke external MCP side effects.
+- [x] Retrieve provider-billed Solari session usage through the official usage endpoint and surface its response to workspace managers; no configured key is available for live validation.
+- [x] Bound and test parsing of Solari provider usage responses while preserving the vendor payload.
+- [ ] Run the report-required local and live acceptance checks when the required services and credentials are available.
+- [ ] Audit every deliverable against the report; capture live runtime and build evidence.
+
+The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 28 Node tests, and the DOCX extraction test passes separately. The app has not been started. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.

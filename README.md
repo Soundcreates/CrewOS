@@ -1,0 +1,52 @@
+# CrewOS
+
+Local prototype for versioned AI employee specs, policy-gated tasks, evaluations, memory, meetings, and Solari sessions.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the as-built stack and its differences from the research proposal.
+
+## Run locally
+
+- Node.js 22.5 or newer
+- Python 3 for PDF and DOCX extraction
+- Solari and OpenAI API keys for live environments and LLM features
+- An Atlassian OAuth 2.0 (3LO) app for Jira issue actions
+
+```sh
+npm install
+export APP_MASTER_KEY="$(openssl rand -base64 32)"
+npm start
+```
+
+Open `http://127.0.0.1:4173`. Local development uses `./data/crewos.sqlite` by default; set `DATABASE_FILE` to choose another SQLite file, or `DATABASE_URL` to select PostgreSQL. Production requires `DATABASE_URL`. PostgreSQL connections use a pool of 10 by default; set `DATABASE_POOL_MAX` to change it. PostgreSQL support is implemented but still needs live database acceptance checks. Integration keys saved in the app require `APP_MASTER_KEY` (at least 24 characters) to encrypt them. Alternatively, set `SOLARI_API_KEY` and `OPENAI_API_KEY` in the server environment. Solari SDK packages are installed by `npm install`.
+
+See [MVP_DEMO_GUIDE.md](MVP_DEMO_GUIDE.md) for the local hire-through-meeting flow and optional recorded Solari desktop/browser exercises.
+
+Install the Python parsers to extract uploaded PDF and DOCX files:
+
+```sh
+python3 -m pip install pypdf python-docx
+```
+
+The server binds to `127.0.0.1:4173` by default. Set `HOST`, `PORT`, and `APP_ORIGIN` when placing it behind a local reverse proxy. Set `DATABASE_FILE` if the default local database path is unsuitable.
+
+## Scope
+
+For Jira Cloud, configure an Atlassian OAuth 2.0 (3LO) integration and set `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`, and `ATLASSIAN_OAUTH_REDIRECT_URI` on the server. The callback URL must end in `/oauth/jira/callback`; request the `read:jira-work`, `write:jira-work`, and `offline_access` scopes. Workspace admins then connect Atlassian and choose a project in Settings. Jira issue deletion remains policy-gated.
+
+Workspace admins can register external MCP servers in Settings. Endpoints must use HTTPS and resolve only to public addresses; optional bearer tokens are encrypted with `APP_MASTER_KEY`. Discovered tools become employee grant options and receive a manager-approval policy by default. The `/mcp` endpoint supports MCP Tasks for durable task polling, manager input, and cancellation. External MCP requests and responses are recorded in the workspace event log.
+
+For semantic memory at scale, set `PINECONE_INDEX_HOST` and `PINECONE_API_KEY` to a Pinecone dense index configured with cosine similarity and the same dimensions as `OPENAI_EMBEDDING_MODEL` (the default `text-embedding-3-small` uses 1536). Each organization is stored in its own Pinecone namespace. Migrate existing local embeddings with `npm run memory:migrate`; keep `DATABASE_FILE` pointed at the SQLite database being migrated. The app keeps SQLite lexical retrieval as a local fallback if Pinecone is not configured or unavailable. See [Pinecone index targeting](https://docs.pinecone.io/guides/manage-data/target-an-index) and its [production guidance for tenant namespaces](https://docs.pinecone.io/guides/operations/moving-to-production).
+
+The Reports dashboard estimates OpenAI token cost when `PROVIDER_PRICING_JSON` is set to a JSON object keyed by `provider/model`, with `inputUsdPerMillion` and `outputUsdPerMillion` rates. Example: `{"openai/gpt-4o-mini":{"inputUsdPerMillion":0,"outputUsdPerMillion":0},"openai/text-embedding-3-small":{"inputUsdPerMillion":0,"outputUsdPerMillion":0}}`. Replace zeroes with the rates for your provider account. These estimates apply the configured rates to recorded token usage and mark models without configured rates; they are not invoice totals. Managers with a Solari key can view Solari's provider-reported session usage and billed-cost response separately.
+
+The Node SDK is exported from `lib/client.mjs`; `CrewOSClient` provides authenticated methods for organization identity, employee creation/listing, simulation runs, and workflows. The `crewos` CLI uses the same API. Set `CREWOS_URL`, `CREWOS_EMAIL`, and `CREWOS_PASSWORD`, then run `node ./bin/crewos.mjs me` (or install the package to use the `crewos` executable). The CLI creates and closes a session for each invocation.
+
+To exercise bounded workflow concurrency against a running CrewOS service, deploy at least two test employees whose only granted tool is the simulated `payments.refund` tool, then set `CREWOS_URL`, `CREWOS_EMAIL`, `CREWOS_PASSWORD`, and optionally `STRESS_WORKFLOW_COUNT` (2–64). Run `node ./scripts/stress-workflows.mjs --confirm-simulated-workflows`. It creates $1 simulated refund tasks, waits for their terminal states, and emits a JSON evidence summary; no payment provider is called. The check writes simulated refund and audit records to that workspace.
+
+To independently grade verified workflow outcomes, set `OPENAI_EVALUATOR_MODEL` to a model distinct from `OPENAI_MODEL` and configure an OpenAI key. Grades use the task goal, role metrics, and verifier evidence; they are recorded with workflow results and do not replace deterministic policy or execution verification. Evaluator failures do not change task completion.
+
+The EmployeeSpec compiler stores provenance by field. Model citations are kept only when the source name belongs to the selected notes/documents and the quoted excerpt occurs in that source; uncited draft fields are marked as unattributed, and manager edits replace stale citations for the fields changed.
+
+`payments.refund` is a policy-gated simulated tool for exercising the workflow path against a stub ledger. It records an org-scoped simulated refund, verifies the stored amount and case, and never calls a payment processor or moves funds. Managers can review entries through `GET /api/refunds` or the SDK/CLI (`client.refunds()` / `crewos refunds list`).
+
+This is a local MVP. It polls a database-backed workflow queue with bounded concurrency, expiring worker leases, and crash recovery. SQLite leases coordinate processes sharing one file and remain a single-host option; PostgreSQL leases can be shared across hosts, but multi-host recovery and concurrency still need acceptance checks. Evaluation runs ask the employee planner to propose scenario actions, then execute only matched Solari actions expected and observed as ALLOW in fresh environments. Live validation of simulation evidence and replays remains open. Managers can open a read-only live view of running desktop sessions and refreshed screenshots of active workflow browsers. Live PostgreSQL, Pinecone retrieval, Solari usage statistics, stress evidence, and production deployment gates from the research plan remain to be verified. Do not expose the prototype directly to the public internet.
