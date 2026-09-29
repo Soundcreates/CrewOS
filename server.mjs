@@ -2681,7 +2681,7 @@ async function handleRequest(req, res) {
           priorTurns: positions,
         });
         const fallback = {
-          position: { employeeId: profile.employeeId, position: profile.privateBrief.slice(0, 1000), evidenceIds: profile.memoryIds, risks: [] },
+          position: { employeeId: profile.employeeId, position: 'No model-generated position was available for this turn.', evidenceIds: [], risks: [] },
           decisions: [],
           actions: [],
         };
@@ -2696,7 +2696,7 @@ async function handleRequest(req, res) {
           turnType: turn.type,
           agendaItem: cleanString(String(turn.prompt), turn.type === 'agenda' ? 'Agenda item' : 'Manager question', 300),
           employeeId: profile.employeeId,
-          position: cleanString(String(position.position || profile.privateBrief), 'Meeting position', 1800),
+          position: cleanString(String(position.position || fallback.position.position), 'Meeting position', 1800),
           evidenceIds: [...new Set((Array.isArray(position.evidenceIds) ? position.evidenceIds : []).filter((value) => allowedEvidenceIds.has(value)))].slice(0, 20),
           risks: (Array.isArray(position.risks) ? position.risks : []).slice(0, 8).map((risk) => cleanString(String(risk), 'Meeting risk', 300)),
         });
