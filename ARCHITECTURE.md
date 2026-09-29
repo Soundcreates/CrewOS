@@ -16,7 +16,7 @@ flowchart LR
   Durable --> Runtime[Agent runtime\nplanner · policy · executor · verifier · memory]
   Runtime --> Gateway[Policy-enforced MCP tool gateway]
   Gateway --> Solari[Solari isolated browser · sandbox · desktop]
-  Gateway --> Services[External services\nJira · Slack · internal APIs]
+  Gateway --> Services[External services\nJira · configured APIs]
   Runtime <--> DB
   Runtime <--> Vector
 ```
@@ -55,7 +55,7 @@ flowchart LR
 1. A manager or MCP caller submits a task.
 2. `server.mjs` loads the versioned EmployeeSpec, org-scoped memory, and granted tool catalog, then asks the planner for proposed steps when an OpenAI key is available.
 3. The policy layer checks every proposed action. Denials stop the workflow; approval-required actions pause for manager input.
-4. The executor routes approved calls to a built-in provider or a registered MCP server. The verifier records observed results; verified completions and recorded terminal failures can become separately typed episodic memories.
+4. The executor routes approved calls to built-in providers. MCP connections can be registered and their tool schemas discovered, but external MCP tool calls are blocked before dispatch until a local independent postcondition verifier is configured. The remote server's `readOnlyHint` is not trusted as verification. Verified completions and recorded terminal failures can become separately typed episodic memories.
 5. Events, tool runs, approvals, task status, simulation snapshots, and memory records are persisted in the database.
 
 The queue is implemented in this application, not Temporal. Workers poll the database, claim workflows with expiring leases, heartbeat while running, persist each verified step with the workflow cursor, and retry bounded safe steps. Concurrency is capped per server process. Browser objects for active workflows are held in a process-local map, so active browser work is not yet a stateless multi-host service.
@@ -78,6 +78,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 | 2D canvas renderer | Native Canvas 2D office renderer |
 | Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
 | WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
+| External MCP execution with verification | Discovery is available; tool calls and task input updates remain blocked before dispatch because there is no configured local postcondition verifier |
 
 These differences keep local development runnable with few services. They do not imply the report's live, concurrency, production, or deployment gates have passed. PostgreSQL runtime acceptance, external-provider acceptance, stress testing, and production deployment remain open.
 
