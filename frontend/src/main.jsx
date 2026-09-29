@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import './styles.css';
 import { mountOfficeCanvas, officeMetrics } from './office-canvas.js';
 import { provenanceForEditedFields } from 'solari-crew-core';
 
