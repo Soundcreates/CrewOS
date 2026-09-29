@@ -25,7 +25,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  Browser[Browser UI\nHTML · CSS · vanilla JavaScript] -->|same-origin JSON HTTP| App[Node.js 22 service\nserver.mjs]
+  Browser[Browser dashboard\nReact · Vite · native Canvas 2D] -->|same-origin JSON HTTP| App[Node.js 22 service\nserver.mjs]
   Browser <-->|authenticated WebSocket\n/api/live| App
   Cli[Node SDK and CLI] -->|HTTP API| App
   McpCaller[MCP client] -->|JSON-RPC and Tasks\n/mcp| App
@@ -33,7 +33,7 @@ flowchart LR
   App --> DbLayer[lib/db.mjs]
   DbLayer --> Sqlite[(SQLite\nlocal development)]
   DbLayer --> Postgres[(PostgreSQL\nrequired in production)]
-  App --> Memory[lib/memory.mjs]
+  App --> Memory[src/memory.ts · compiled ESM]
   Memory --> Sqlite
   Memory -. optional vectors .-> Pinecone[(Pinecone)]
   App --> OpenAI[OpenAI API\nplanning · drafting · embeddings]
@@ -45,7 +45,8 @@ flowchart LR
 ### Application and UI
 
 - `server.mjs` is the Node.js 22+ ESM application. It uses Node's HTTP server directly; API routing, authentication, RBAC, workflow orchestration, policy checks, verification, and static asset delivery live in this service.
-- `public/index.html`, `public/app.js`, and `public/styles.css` implement the manager and employee workspace with plain browser JavaScript. `public/live.html` and `public/live.js` provide the desktop viewer. There is no React/Next app or frontend build step.
+- `frontend/main.jsx` implements the manager and employee dashboard in React. Vite is configured by the root `vite.config.mjs` and `package.json`; `public/index.html` is its HTML entry and the production bundle is written to `dist/`. The service serves that built dashboard and the separate static assets. `public/live.html` and `public/live.js` provide the desktop viewer.
+- The office floor plan uses the browser's native Canvas 2D API. No canvas rendering dependency is required.
 - The browser calls same-origin `/api/*` routes. `/api/live` sends authenticated workspace change notifications over WebSocket; desktop video uses the Solari stream path through the live viewer.
 - The Node SDK in `lib/client.mjs` and `bin/crewos.mjs` use the same authenticated HTTP API. `/mcp` exposes the MCP JSON-RPC endpoint and Tasks extension.
 
@@ -70,11 +71,11 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 
 | Report proposal | Current implementation |
 | --- | --- |
-| TypeScript / Node.js | Node.js ESM JavaScript (`.mjs`) with the EmployeeSpec contract and runtime builder in `src/employee-spec.ts`, compiled to ESM before npm start/dev/test; other backend modules remain JavaScript |
+| TypeScript / Node.js | Node.js ESM; EmployeeSpec, policy, and memory modules are TypeScript compiled to ESM before npm start/dev/test; most other backend modules remain JavaScript |
 | PostgreSQL as the structured database | PostgreSQL required in production; SQLite local only; live acceptance remains open |
 | Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `server.mjs` |
-| React or Next.js dashboard | Static HTML, CSS, and vanilla JavaScript |
-| 2D canvas renderer | DOM/CSS office view and animations |
+| React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |
+| 2D canvas renderer | Native Canvas 2D office renderer |
 | Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
 | WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
 

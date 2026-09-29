@@ -7,9 +7,10 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Inspect repository history; this worktree had no commits and all project files were untracked.
 - [x] Commit local database, build output, and secret-file ignore rules (`aaf8281`).
 - [x] Commit the research report, architecture, scope checklist, README, and demo guide (`0acf0dc`).
-- [~] Commit the backend baseline with its tests and current static UI as a focused application change.
-- [ ] Commit the React dashboard/build integration separately after its production build passes.
+- [~] Commit the initial application baseline (Node API, React/Vite dashboard, TypeScript modules, and tests) as a focused code change.
+- [x] Build the React/Vite dashboard; the full local test command also passes through the TypeScript and Vite production builds (29 Node tests).
 - [ ] Commit the TypeScript migrations and report-gap fixes in focused follow-up changes.
+- [x] Update the architecture and README with the root-level Vite config, React entry point, and generated bundle path.
 - [ ] Review commit history and confirm runtime data and secrets remain untracked.
 
 - [x] Read the report and inspect the starting worktree.
@@ -28,7 +29,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [~] EmployeeSpec has a typed runtime contract and builder compiled to Node-compatible ESM before npm start/dev/test. The broader migration is in progress: the policy engine is ported and the memory/context engine is the current port; other backend services remain JavaScript.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
-- [ ] Dashboard is vanilla JavaScript; the report specifies React or Next.js.
+- [~] Dashboard uses React with Vite (configured at the repository root); production build passes, while browser interaction acceptance remains to be verified.
 - [~] Office view now renders through native Canvas 2D, with manager drag/resize/edit, reduced-motion handling, live movement, and keyboard/screen-reader directory controls; browser-level interaction acceptance remains open.
 
 These are implementation-scope items, not just documentation differences. Keep them open until the corresponding architecture is implemented and verified.
@@ -92,4 +93,4 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [ ] Run the report-required local and live acceptance checks when the required services and credentials are available.
 - [ ] Audit every deliverable against the report; capture live runtime and build evidence.
 
-The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 28 Node tests, and the DOCX extraction test passes separately. The app has not been started. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.
+The app selects SQLite by default or PostgreSQL via `DATABASE_URL`. The latest full local run passes 29 Node tests, including the TypeScript and Vite builds; the DOCX extraction test passed separately. The app has not been started or browser-tested. Live PostgreSQL, Solari, Jira, Pinecone, external MCP postcondition verification, concurrency, and deployment acceptance remain open. Integration variables must be configured before service-backed validation. Browser session reattachment is implemented; multi-process recovery and live approval/replay behavior still need acceptance. No phase is marked complete because the report requires runtime evidence.
