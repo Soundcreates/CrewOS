@@ -29,10 +29,18 @@ test('policy engine returns ALLOW, REQUIRE_APPROVAL, and DENY', async () => {
     database.now(),
   );
   await seedPolicies(orgId);
-  const spec = { tools: ['payments.refund', 'jira.create_issue', 'account.delete'] };
+  const spec = { tools: ['payments.refund', 'payments.transfer', 'jira.create_issue', 'account.delete'] };
 
   assert.equal((await checkPolicy(orgId, spec, 'payments.refund', { amount: 500 })).decision, 'ALLOW');
   assert.equal((await checkPolicy(orgId, spec, 'payments.refund', { amount: 501 })).decision, 'REQUIRE_APPROVAL');
+  assert.equal((await checkPolicy(orgId, spec, 'payments.refund', { amount: 'not-a-number' })).decision, 'REQUIRE_APPROVAL', 'invalid policy inputs must not bypass a conditional approval');
+  await assert.rejects(savePolicy(orgId, {
+    name: 'Malformed threshold', tool: 'payments.refund', effect: 'REQUIRE_APPROVAL', condition: { amount: { gt: 'not-a-number' } },
+  }), /thresholds must be finite numbers/);
+  const allowRule = await savePolicy(orgId, {
+    name: 'Allow small transfers', tool: 'payments.transfer', effect: 'ALLOW', condition: { amount: { lte: 500 } },
+  });
+  assert.equal((await checkPolicy(orgId, spec, 'payments.transfer', { amount: 100 })).reason, allowRule.name);
   await savePolicy(orgId, {
     name: 'Block issue creation',
     tool: 'jira.create_issue',

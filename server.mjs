@@ -16,7 +16,7 @@ import { executeSimulatedRefund, verifySimulatedRefund } from './build/simulatio
 import { compileSimulationPassIf, passIfMatches } from './build/simulation-scoring.js';
 import { compileFallback, normalizedEvidence, provenanceForDraft } from './build/employee-spec-draft.js';
 import { completedWorkflowSteps, workflowProgress } from './build/workflow-progress.js';
-import { checkPolicy, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
+import { checkPolicy, PolicyValidationError, savePolicy, seedPolicies, TOOL_CATALOG } from './build/policy.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
@@ -1949,7 +1949,9 @@ async function handleRequest(req, res) {
   }
   if (path === '/api/policies' && method === 'POST') {
     requireRole(context, 'admin');
-    const policy = (await savePolicy(org.id, body, await toolCatalog(org.id)));
+    let policy;
+    try { policy = await savePolicy(org.id, body, await toolCatalog(org.id)); }
+    catch (error) { if (error instanceof PolicyValidationError) throw new HttpError(400, error.message); throw error; }
     (await event(org.id, 'policy.created', { policyId: policy.id, tool: policy.tool, effect: policy.effect }, context));
     return sendJson(res, 201, { ...policy, condition: parseJson(policy.condition, {}) });
   }

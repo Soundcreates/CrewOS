@@ -38,6 +38,8 @@ export interface PolicyResult {
   policyId?: string;
 }
 
+export class PolicyValidationError extends Error {}
+
 export const TOOL_CATALOG: ToolCatalogEntry[] = [
   { key: 'solari.browser.open', label: 'Open a web page', group: 'Solari browser', input: { url: 'https://example.com' } },
   { key: 'solari.browser.interact', label: 'Interact with an already-open web page', group: 'Solari browser', input: { actions: [{ action: 'click', selector: 'button[type="submit"]' }, { action: 'assertText', text: 'Saved' }] } },
@@ -76,17 +78,45 @@ interface ConditionRule {
 }
 
 function conditionMatches(condition: unknown, args: Record<string, unknown>): boolean {
+  if (!condition || Array.isArray(condition) || typeof condition !== 'object') return true;
   for (const [key, rawRule] of Object.entries((condition ?? {}) as object)) {
     const value = args?.[key];
     const rule = rawRule as ConditionRule | null | undefined;
-    if (rule?.gt !== undefined && !(Number(value) > Number(rule.gt))) return false;
-    if (rule?.gte !== undefined && !(Number(value) >= Number(rule.gte))) return false;
-    if (rule?.lt !== undefined && !(Number(value) < Number(rule.lt))) return false;
-    if (rule?.lte !== undefined && !(Number(value) <= Number(rule.lte))) return false;
+    if (!key.trim() || !rule || Array.isArray(rule) || typeof rule !== 'object') return true;
+    const operators = Object.keys(rule);
+    if (!operators.length || operators.some((operator) => !['gt', 'gte', 'lt', 'lte', 'equals', 'in'].includes(operator))) return true;
+    const numericRules = [rule.gt, rule.gte, rule.lt, rule.lte].filter((item) => item !== undefined);
+    if (numericRules.some((item) => typeof item !== 'number' || !Number.isFinite(item)) || numericRules.length && !Number.isFinite(Number(value))) return true;
+    if (rule.gt !== undefined && !(Number(value) > Number(rule.gt))) return false;
+    if (rule.gte !== undefined && !(Number(value) >= Number(rule.gte))) return false;
+    if (rule.lt !== undefined && !(Number(value) < Number(rule.lt))) return false;
+    if (rule.lte !== undefined && !(Number(value) <= Number(rule.lte))) return false;
+    if (rule.equals !== undefined && rule.equals !== null && !['string', 'number', 'boolean'].includes(typeof rule.equals)) return true;
     if (rule?.equals !== undefined && value !== rule.equals) return false;
-    if (rule?.in && !(rule.in as { includes(value: unknown): boolean }).includes(value)) return false;
+    if (rule.in !== undefined) {
+      if (!Array.isArray(rule.in) || rule.in.some((item) => item !== null && !['string', 'boolean'].includes(typeof item) && !(typeof item === 'number' && Number.isFinite(item)))) return true;
+      if (!rule.in.includes(value)) return false;
+    }
   }
   return true;
+}
+
+function validateCondition(condition: unknown): asserts condition is Record<string, ConditionRule> {
+  if (!condition || Array.isArray(condition) || typeof condition !== 'object') throw new PolicyValidationError('Condition must be an object.');
+  const entries = Object.entries(condition);
+  if (entries.length > 40) throw new PolicyValidationError('Condition has too many fields.');
+  for (const [field, value] of entries) {
+    if (!field.trim() || !value || Array.isArray(value) || typeof value !== 'object') throw new PolicyValidationError('Each condition field must have a comparison object.');
+    const rule = value as Record<string, unknown>;
+    const operators = Object.keys(rule);
+    if (!operators.length || operators.some((operator) => !['gt', 'gte', 'lt', 'lte', 'equals', 'in'].includes(operator))) throw new PolicyValidationError('Conditions support gt, gte, lt, lte, equals, and in comparisons.');
+    for (const operator of ['gt', 'gte', 'lt', 'lte']) {
+      if (operator in rule && (typeof rule[operator] !== 'number' || !Number.isFinite(rule[operator]))) throw new PolicyValidationError(`${operator} thresholds must be finite numbers.`);
+    }
+    if ('equals' in rule && rule.equals !== null && !['string', 'number', 'boolean'].includes(typeof rule.equals)) throw new PolicyValidationError('equals comparisons need a text, number, boolean, or null value.');
+    if (typeof rule.equals === 'number' && !Number.isFinite(rule.equals)) throw new PolicyValidationError('equals comparisons need a finite number.');
+    if ('in' in rule && (!Array.isArray(rule.in) || !rule.in.length || rule.in.length > 50 || rule.in.some((item) => item !== null && !['string', 'boolean'].includes(typeof item) && !(typeof item === 'number' && Number.isFinite(item))))) throw new PolicyValidationError('in comparisons need 1 to 50 scalar values.');
+  }
 }
 
 export async function checkPolicy(
@@ -99,11 +129,16 @@ export async function checkPolicy(
   const grants: unknown[] = Array.isArray(spec?.tools) ? spec.tools : [];
   if (!grants.includes(tool)) return { decision: 'DENY', reason: `This employee has no grant for ${tool}.` };
   const rules = await all<PolicyRow>('SELECT * FROM policies WHERE org_id=? AND active=1 AND tool=?', orgId, tool);
-  const matched = rules.filter((row) => conditionMatches(JSON.parse(row.condition) as unknown, args));
+  const matched = rules.filter((row) => {
+    try { return conditionMatches(JSON.parse(row.condition) as unknown, args); }
+    catch { return true; }
+  });
   const deny = matched.find((row) => row.effect === 'DENY');
   if (deny) return { decision: 'DENY', reason: deny.name, policyId: deny.id };
   const approval = matched.find((row) => row.effect === 'REQUIRE_APPROVAL');
   if (approval) return { decision: 'REQUIRE_APPROVAL', reason: approval.name, policyId: approval.id };
+  const allow = matched.find((row) => row.effect === 'ALLOW');
+  if (allow) return { decision: 'ALLOW', reason: allow.name, policyId: allow.id };
   return { decision: 'ALLOW', reason: 'Granted by the employee spec and no active policy blocks this action.' };
 }
 
@@ -116,10 +151,10 @@ export async function savePolicy(
   const effect = String(input.effect ?? '');
   const name = String(input.name ?? '').trim();
   const validRule = catalog.some((entry) => entry.key === tool);
-  if (!validRule || !name || !['ALLOW', 'REQUIRE_APPROVAL', 'DENY'].includes(effect)) throw new Error('Choose a catalog tool, a rule name, and ALLOW, REQUIRE_APPROVAL, or DENY.');
+  if (!validRule || !name || !['ALLOW', 'REQUIRE_APPROVAL', 'DENY'].includes(effect)) throw new PolicyValidationError('Choose a catalog tool, a rule name, and ALLOW, REQUIRE_APPROVAL, or DENY.');
   const condition = input.condition ?? {};
-  if (!condition || Array.isArray(condition) || typeof condition !== 'object') throw new Error('Condition must be an object.');
-  if (JSON.stringify(condition).length > 2000) throw new Error('Condition is too large.');
+  validateCondition(condition);
+  if (JSON.stringify(condition).length > 2000) throw new PolicyValidationError('Condition is too large.');
   const policyId = id('pol');
   await run('INSERT INTO policies(id,org_id,name,tool,effect,condition,created_at) VALUES(?,?,?,?,?,?,?)', policyId, orgId, name, tool, effect, JSON.stringify(condition), now());
   return get<PolicyRow>('SELECT * FROM policies WHERE id=?', policyId);
