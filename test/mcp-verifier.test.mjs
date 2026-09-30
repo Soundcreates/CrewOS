@@ -22,6 +22,12 @@ test('MCP verifier loader accepts only a trusted module with the required export
       evidence: { checkedId: 'record-2' },
     });
 
+    const defaultPath = join(directory, 'default.mjs');
+    writeFileSync(defaultPath, 'export default { canVerifyMcpPostcondition() { return true; }, verifyMcpPostcondition() { return { verified: true }; } };');
+    const defaultVerifier = await loadMcpPostconditionVerifier(defaultPath, directory);
+    assert.equal(await defaultVerifier.canVerifyMcpPostcondition({}), true);
+    assert.deepEqual(await defaultVerifier.verifyMcpPostcondition({}), { verified: true });
+
     const invalidPath = join(directory, 'invalid.mjs');
     writeFileSync(invalidPath, 'export const verifyMcpPostcondition = true;');
     await assert.rejects(loadMcpPostconditionVerifier(invalidPath, directory), /must export canVerifyMcpPostcondition/);
