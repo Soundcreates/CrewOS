@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import pg from 'pg';
 import { validateNeonBranchPair } from './neon-auth.mjs';
+import { postgresSql, sqliteSql } from './sql-dialect.mjs';
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 export const neonAuthBaseUrl = process.env.NEON_AUTH_BASE_URL?.trim() || '';
@@ -482,24 +483,6 @@ else await migratePostgres();
 
 export const now = () => new Date().toISOString();
 export const id = (prefix = 'id') => `${prefix}_${randomUUID().replaceAll('-', '')}`;
-function postgresSql(sql) {
-  let parameter = 0;
-  let query = sql.replace(/^\s*INSERT OR IGNORE INTO\b/i, 'INSERT INTO');
-  const ignoreConflicts = /^\s*INSERT OR IGNORE INTO\b/i.test(sql);
-  query = query.replace(/AVG\(\(julianday\((\w+)\)-julianday\((\w+)\)\)\*86400000\)/i, (_match, end, start) => `AVG(EXTRACT(EPOCH FROM (${end}::timestamptz - ${start}::timestamptz))*1000)`);
-  query = query.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|\?/g, (token) => {
-    if (token === '?') return `$${++parameter}`;
-    if (token.startsWith('"')) return `'${token.slice(1, -1).replaceAll('""', '"').replaceAll("'", "''")}'`;
-    return token;
-  });
-  return ignoreConflicts ? `${query.trimEnd()} ON CONFLICT DO NOTHING` : query;
-}
-
-function sqliteSql(sql) {
-  return sql.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"/g, (token) => token.startsWith('"')
-    ? `'${token.slice(1, -1).replaceAll('""', '"').replaceAll("'", "''")}'`
-    : token);
-}
 
 async function postgresQuery(sql, params) {
   const executor = postgresTransactions.getStore() || pool;

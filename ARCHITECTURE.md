@@ -81,7 +81,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 
 | Report proposal | Current implementation |
 | --- | --- |
-| TypeScript / Node.js | Node.js ESM; EmployeeSpec, dashboard overview/employee directory, policy API data operations, Neon auth/cookie helpers, OpenAI and Jira adapters, MCP verifier loader, Solari browser-session/DNS guards, policy engine, and memory modules are TypeScript compiled to ESM before npm start/dev/test; the main API dispatcher, database layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript |
+| TypeScript / Node.js | Node.js ESM; EmployeeSpec, dashboard overview/employee directory, policy API data operations, Neon auth/cookie helpers, OpenAI and Jira adapters, MCP verifier loader, Solari browser-session/DNS guards, SQL dialect translator, policy engine, and memory modules are TypeScript compiled to ESM before npm start/dev/test; the main API dispatcher, database persistence/migration layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript |
 | PostgreSQL as the structured database | Neon PostgreSQL and Managed Better Auth required in production; SQLite with local password auth for development; live acceptance remains open |
 | Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `backend/server.mjs` |
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |
