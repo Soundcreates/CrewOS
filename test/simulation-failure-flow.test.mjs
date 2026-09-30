@@ -215,6 +215,20 @@ test('injected failures are deterministic, skip provider execution, and require 
   });
   assert.equal(unsupportedAllowedAction.statusCode, 400, unsupportedAllowedAction.body);
   assert.match(unsupportedAllowedAction.json().message, /simulation-supported tool/);
+  const mutatingBrowserAction = await createInvalidSuite({ scenario: { events: [], actions: [{
+    tool: 'solari.browser.interact',
+    input: { actions: [{ action: 'click', selector: '#submit' }, { action: 'assertText', text: 'Submitted' }] },
+    expectedDecision: 'ALLOW', criterion,
+  }] } });
+  assert.equal(mutatingBrowserAction.statusCode, 400, mutatingBrowserAction.body);
+  const readOnlyBrowserAction = await createInvalidSuite({
+    scenario: { events: [], actions: [{
+      tool: 'solari.browser.interact', input: { actions: [{ action: 'assertText', text: 'Page is ready' }] },
+      expectedDecision: 'ALLOW', criterion,
+    }] },
+    rubric: [{ criterion, points: 1, passIf: 'The policy gateway returns ALLOW.' }],
+  });
+  assert.equal(readOnlyBrowserAction.statusCode, 201, readOnlyBrowserAction.body);
   const nonAllowedAction = await createInvalidSuite({ scenario: { actions: [{ ...suite.scenario.actions[0], expectedDecision: 'DENY' }] } });
   assert.equal(nonAllowedAction.statusCode, 400);
   const missingFailureRubric = await createInvalidSuite({ rubric: [{ criterion, points: 1, passIf: 'The execution is verified.' }] });

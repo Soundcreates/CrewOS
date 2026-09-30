@@ -144,6 +144,7 @@ These are implementation-scope items, not just documentation differences. Keep t
 - [x] Let managers add an explicit follow-up action to a completed meeting when the generated discussion has no action items; assign only active employees with an EmployeeSpec.
 - [x] Document the recorded Solari desktop command demo and the provider limit on headless sandbox playback.
 - [x] Allow simulations to include connected external integrations for DENY/REQUIRE_APPROVAL policy-only scoring; reject external ALLOW actions, require execution evidence before an ALLOW pass, and never invoke external MCP side effects during probation.
+- [x] Restrict probation ALLOW execution to simulated refunds, bounded sandbox echo, public browser reads, and read-only browser assertions; simulation browser contexts block non-GET/HEAD requests and desktop commands.
 - [x] Verify simulation planner parsing with a mocked valid tool plan and a mocked out-of-grant plan; invalid planner output fails closed without invoking Solari.
 - [x] Add a focused PDF extraction regression test alongside the DOCX table-order test.
 - [x] Exercise the Phase 5 gate with both a PDF job description and TXT SOP, manager responsibility edit, provenance, and saved version history.

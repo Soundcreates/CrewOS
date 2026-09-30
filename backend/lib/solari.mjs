@@ -1,4 +1,4 @@
-import { validateBrowserActions, validatePublicBrowserTarget } from 'solari-crew-core';
+import { canExecuteSimulationTool, validateBrowserActions, validatePublicBrowserTarget } from 'solari-crew-core';
 import { createHash } from 'node:crypto';
 import { all, get, id, now, run } from './db.mjs';
 import { assertPublicHost } from './solari-network.mjs';
@@ -172,11 +172,12 @@ export async function createSolariEnvironment(orgId, userId, kind, label, apiKey
   return { id: environmentId, kind, providerId, profileId, status: 'running', label: displayLabel };
 }
 
-async function routePublicRequests(context) {
+async function routePublicRequests(context, { readOnly = false } = {}) {
   await context.route('**/*', async (route) => {
     try {
       const requestUrl = new URL(route.request().url());
       if (!['http:', 'https:'].includes(requestUrl.protocol) || requestUrl.username || requestUrl.password) return await route.abort('blockedbyclient');
+      if (readOnly && !['GET', 'HEAD'].includes(route.request().method().toUpperCase())) return await route.abort('blockedbyclient');
       // ponytail: DNS is checked before remote Chromium resolves again; pin provider egress when Solari exposes that control.
       await assertPublicHost(requestUrl.hostname);
       await route.continue();
@@ -241,8 +242,9 @@ async function workflowBrowserRuntime(orgId, workflowId, stepIndex, apiKey) {
   return sessionId ? reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey) : null;
 }
 
-export async function runSolariTool(orgId, tool, input, apiKey, profileId = null, workflowId = null, stepIndex = null) {
+export async function runSolariTool(orgId, tool, input, apiKey, profileId = null, workflowId = null, stepIndex = null, { readOnly = false } = {}) {
   const key = requireKey(apiKey);
+  if (readOnly && !canExecuteSimulationTool(tool, input)) throw new Error('This Solari tool is not permitted during a read-only simulation.');
   if (tool === 'solari.browser.open') {
     const target = validatePublicBrowserTarget(input.url);
     await assertPublicHost(target.hostname);
@@ -262,7 +264,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
           browser = await client.launch({ stealth: true, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
           const launchMs = Date.now() - launchStartedAt;
           const context = browser.contexts()[0];
-          await routePublicRequests(context);
+          await routePublicRequests(context, { readOnly });
           const page = await context.newPage();
           runtime = { client, browser, page, sessionId: browser.id, launchMsPending: launchMs };
           workflowBrowsers.set(runtimeKey, runtime);
@@ -285,7 +287,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
       browser = await client.launch({ stealth: true, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
       launchMs = Date.now() - launchStartedAt;
       const context = browser.contexts()[0];
-      await routePublicRequests(context);
+      await routePublicRequests(context, { readOnly });
       const page = await context.newPage();
       const httpStatus = await navigatePublicPage(page, target);
       output = { ok: true, httpStatus, url: page.url(), title: await page.title(), text: (await page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).slice(0, 1600), sessionId: browser.id, launchMs };
@@ -297,6 +299,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
   }
   if (tool === 'solari.browser.interact') {
     const actions = validateBrowserActions(input?.actions);
+    if (readOnly && !actions.every((action) => action.action === 'assertText' || action.action === 'wait')) throw new Error('Read-only simulations allow only browser waits and visible-text assertions.');
     if (!workflowId) throw new Error('Browser interactions require an existing browser opened earlier in the same workflow.');
     const runtime = await workflowBrowserRuntime(orgId, workflowId, stepIndex, key);
     if (!runtime?.browser.isConnected()) throw new Error('This workflow has no connected browser session. Open a page earlier in the same task, then retry.');

@@ -1,3 +1,5 @@
+import { validateBrowserActions } from './solari-tools.mjs';
+
 export interface SimulatedRefund {
   ok: true;
   simulated: true;
@@ -20,6 +22,15 @@ export interface VerifiedRefundEvidence {
 export type SimulatedRefundVerification =
   | { verified: true; evidence: VerifiedRefundEvidence }
   | { verified: false; evidence: { simulated: true; invalidResult: true } };
+
+export function canExecuteSimulationTool(tool: string, input: unknown): boolean {
+  if (tool === 'payments.refund' || tool === 'solari.sandbox.echo' || tool === 'solari.browser.open') return true;
+  if (tool !== 'solari.browser.interact' || !input || typeof input !== 'object' || Array.isArray(input)) return false;
+  try {
+    const actions = validateBrowserActions((input as Record<string, unknown>).actions);
+    return actions.every((action) => action.action === 'assertText' || action.action === 'wait');
+  } catch { return false; }
+}
 
 interface ParsedRefundInput {
   amount: number;
