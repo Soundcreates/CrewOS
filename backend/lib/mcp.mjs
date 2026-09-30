@@ -1,4 +1,4 @@
-import { validateMcpArguments } from 'solari-crew-core';
+import { isSupportedInputSchema, validateMcpArguments } from 'solari-crew-core';
 import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
@@ -159,7 +159,9 @@ export async function discoverMcpTools(endpoint, token, onAudit) {
     for (const tool of result.tools) {
       if (!tool || typeof tool.name !== 'string' || !/^[A-Za-z0-9_.-]{1,50}$/.test(tool.name)) continue;
       const inputSchema = tool.inputSchema;
-      if (!isSupportedInputSchema(inputSchema) || JSON.stringify(inputSchema).length > 30000 || tools.some((item) => item.name === tool.name)) continue;
+      const rootType = inputSchema?.type;
+      const objectSchema = rootType === undefined || rootType === 'object' || (Array.isArray(rootType) && rootType.includes('object'));
+      if (!objectSchema || !isSupportedInputSchema(inputSchema) || JSON.stringify(inputSchema).length > 30000 || tools.some((item) => item.name === tool.name)) continue;
       tools.push({
         name: tool.name,
         description: String(tool.description || tool.name).slice(0, 1000),
