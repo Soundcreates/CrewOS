@@ -21,6 +21,7 @@ import {
 } from 'solari-crew-core';
 import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
 import { createOrganizationPolicy, listOrganizationPolicies, updateOrganizationPolicy } from './build/policy-routes.js';
+import { listEmployees } from './build/employee-routes.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
@@ -1798,22 +1799,7 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/employees' && method === 'GET') {
-    const rows = (await all('SELECT * FROM employees WHERE org_id=? ORDER BY updated_at DESC', org.id));
-    const taskOutcomes = new Map((await all(`
-      SELECT employee_id,
-        SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,
-        SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed
-      FROM workflows WHERE org_id=? AND status IN ('completed','failed') GROUP BY employee_id
-    `, org.id)).map((item) => [item.employee_id, { completedTasks: Number(item.completed || 0), failedTasks: Number(item.failed || 0) }]));
-    const employees = await Promise.all(rows.map(async (row) => {
-      const specRow = (await get('SELECT * FROM employee_specs WHERE employee_id=? ORDER BY version DESC LIMIT 1', row.id));
-      const score = (await get('SELECT score,passed,created_at FROM simulation_runs WHERE employee_id=? AND spec_version=? ORDER BY created_at DESC LIMIT 1', row.id, specRow?.version || 0));
-      const latestTask = (await get('SELECT id,goal,status,updated_at FROM workflows WHERE employee_id=? ORDER BY created_at DESC LIMIT 1', row.id));
-      const { completedTasks = 0, failedTasks = 0 } = taskOutcomes.get(row.id) || {};
-      const resolvedTasks = completedTasks + failedTasks;
-      return { ...row, spec: publicSpec(specRow), probation: score ?? null, latestTask: latestTask ?? null, completedTasks, failedTasks, resolvedTasks, taskSuccessRate: resolvedTasks ? Math.round(completedTasks * 100 / resolvedTasks) : null };
-    }));
-    return sendJson(res, 200, employees);
+    return sendJson(res, 200, await listEmployees(org.id, publicSpec));
   }
   if (path === '/api/employees' && method === 'POST') {
     requireRole(context, 'manager');
