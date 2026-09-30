@@ -22,6 +22,7 @@ import {
 import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
 import { createOrganizationPolicy, listOrganizationPolicies, updateOrganizationPolicy } from './build/policy-routes.js';
 import { listEmployees } from './build/employee-routes.js';
+import { getOrganizationOverview } from './build/overview-route.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
@@ -1785,17 +1786,7 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/overview' && method === 'GET') {
-    const employees = (await get('SELECT COUNT(*) AS count FROM employees WHERE org_id=?', org.id)).count;
-    const active = (await get("SELECT COUNT(*) AS count FROM employees WHERE org_id=? AND state='active'", org.id)).count;
-    const pending = (await get('SELECT COUNT(*) AS count FROM workflows WHERE org_id=? AND status="input_required"', org.id)).count;
-    const running = (await get('SELECT COUNT(*) AS count FROM workflows WHERE org_id=? AND status IN ("working","queued")', org.id)).count;
-    const outcomes = await get("SELECT SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed FROM workflows WHERE org_id=?", org.id);
-    const completedTasks = Number(outcomes?.completed || 0);
-    const failedTasks = Number(outcomes?.failed || 0);
-    const resolvedTasks = completedTasks + failedTasks;
-    const recent = (await all('SELECT id,kind,detail,created_at,employee_id,workflow_id FROM events WHERE org_id=? ORDER BY created_at DESC LIMIT 12', org.id)).map((row) => ({ ...row, detail: parseJson(row.detail, {}) }));
-    const approvals = (await all('SELECT id,goal,employee_id,input_requests,created_at FROM workflows WHERE org_id=? AND status="input_required" ORDER BY created_at DESC LIMIT 5', org.id)).map((row) => ({ ...row, input_requests: parseJson(row.input_requests, {}) }));
-    return sendJson(res, 200, { employees, active, pending, running, completedTasks, failedTasks, resolvedTasks, taskSuccessRate: resolvedTasks ? Math.round(completedTasks * 100 / resolvedTasks) : null, recent, approvals });
+    return sendJson(res, 200, await getOrganizationOverview(org.id));
   }
 
   if (path === '/api/employees' && method === 'GET') {

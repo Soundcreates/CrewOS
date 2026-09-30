@@ -393,6 +393,11 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(recipientMetrics.failedTasks, 0);
   assert.equal(recipientMetrics.resolvedTasks, 1);
   assert.equal(recipientMetrics.taskSuccessRate, 100);
+  const overview = await request('GET', '/api/overview', { cookie: ownerCookie });
+  assert.equal(overview.statusCode, 200, overview.body);
+  assert.equal(Number(overview.json().completedTasks), 1);
+  assert.equal(Number(overview.json().failedTasks), 0);
+  assert.equal(overview.json().taskSuccessRate, 100);
   const duplicateAcceptance = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
   assert.equal(duplicateAcceptance.statusCode, 409);
 
