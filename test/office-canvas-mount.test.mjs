@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mountOfficeCanvas } from '../frontend/src/office-canvas.js';
+import { mountOfficeCanvas } from '../frontend/src/components/office/canvas.js';
 
 function createHarness({ width = 200, height = 100, dpr = 1, reducedMotion = false, contextAvailable = true, intersection = false, observeResize = true, legacyMedia = false } = {}) {
   const calls = [];
