@@ -390,6 +390,52 @@ export async function getSolariDesktopStream(apiKey, providerId) {
   finally { await desktop.close(); }
 }
 
+async function managedEnvironment(orgId, environmentId, apiKey) {
+  const env = await get('SELECT * FROM environments WHERE id=? AND org_id=?', environmentId, orgId);
+  if (!env) throw new Error('Environment not found.');
+  if (!['sandbox', 'desktop'].includes(env.kind) || !env.provider_id) throw new Error('Snapshots and pause/resume are available for sandbox and desktop environments.');
+  return { env, key: requireKey(apiKey) };
+}
+
+async function environmentApi(env, apiKey, action, body) {
+  const Client = env.kind === 'desktop'
+    ? (await import('@solarisdk/desktop')).DesktopClient
+    : (await import('@solarisdk/sandbox')).SandboxClient;
+  const client = new Client({ apiKey, baseUrl: gateway });
+  return client.http.request('POST', `/sandboxes/${encodeURIComponent(env.provider_id)}/${action}`, body);
+}
+
+export async function createEnvironmentSnapshot(orgId, environmentId, apiKey, name) {
+  const { env, key } = await managedEnvironment(orgId, environmentId, apiKey);
+  if (env.status !== 'running') throw new Error('Resume the environment before creating a snapshot.');
+  const { snapshotId } = await environmentApi(env, key, 'snapshots', { name });
+  return { snapshotId, name, createdAt: now() };
+}
+
+export async function pauseEnvironment(orgId, environmentId, apiKey) {
+  const { env, key } = await managedEnvironment(orgId, environmentId, apiKey);
+  if (env.status !== 'running') throw new Error('Only running environments can be paused.');
+  await environmentApi(env, key, 'pause');
+  const updated = await run("UPDATE environments SET status='paused' WHERE id=? AND org_id=? AND status='running'", environmentId, orgId);
+  if (updated.changes !== 1) throw new Error('The environment status changed while it was being paused.');
+  return { ...env, status: 'paused' };
+}
+
+export async function resumeEnvironment(orgId, environmentId, apiKey) {
+  const { env, key } = await managedEnvironment(orgId, environmentId, apiKey);
+  if (env.status !== 'paused') throw new Error('Only paused environments can be resumed.');
+  await environmentApi(env, key, 'resume');
+  const updated = await run("UPDATE environments SET status='running' WHERE id=? AND org_id=? AND status='paused'", environmentId, orgId);
+  if (updated.changes !== 1) throw new Error('The environment status changed while it was being resumed.');
+  return { ...env, status: 'running' };
+}
+
+export async function revertEnvironmentSnapshot(orgId, environmentId, apiKey, snapshotId) {
+  const { env, key } = await managedEnvironment(orgId, environmentId, apiKey);
+  if (env.status !== 'running') throw new Error('Resume the environment before restoring a snapshot.');
+  await environmentApi(env, key, 'revert', { snapshotId });
+}
+
 export async function closeEnvironment(orgId, environmentId, apiKey) {
   const env = (await get('SELECT * FROM environments WHERE id=? AND org_id=?', environmentId, orgId));
   if (!env) throw new Error('Environment not found.');

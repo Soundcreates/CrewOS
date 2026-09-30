@@ -26,7 +26,7 @@ import { getOrganizationOverview } from './build/overview-route.js';
 import { listRecentRefunds } from './build/refunds-route.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
-import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
+import { closeEnvironment, closeWorkflowBrowserSession, createEnvironmentSnapshot, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, pauseEnvironment, revertEnvironmentSnapshot, resumeEnvironment, runSolariTool } from './lib/solari.mjs';
 import { decryptSecret, encryptSecret, getSecret, removeSecret, storeSecret } from './lib/secrets.mjs';
 
 const BACKEND_ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -2289,7 +2289,10 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/environments' && method === 'GET') {
-    return sendJson(res, 200, (await all('SELECT id,kind,profile_id AS profileId,status,label,metadata,created_at AS createdAt FROM environments WHERE org_id=? ORDER BY created_at DESC', org.id)).map(({ metadata, ...row }) => ({ ...row, recordingAvailable: Boolean(parseJson(metadata, {}).recordingUrl) })));
+    return sendJson(res, 200, (await all('SELECT id,kind,profile_id AS profileId,status,label,metadata,created_at AS createdAt FROM environments WHERE org_id=? ORDER BY created_at DESC', org.id)).map(({ metadata, ...row }) => {
+      const details = parseJson(metadata, {}) || {};
+      return { ...row, snapshots: Array.isArray(details.snapshots) ? details.snapshots.filter((snapshot) => snapshot && typeof snapshot.snapshotId === 'string' && typeof snapshot.name === 'string' && typeof snapshot.createdAt === 'string') : [], recordingAvailable: Boolean(details.recordingUrl) };
+    }));
   }
   if (path === '/api/environments' && method === 'POST') {
     requireRole(context, 'manager');
@@ -2311,6 +2314,54 @@ async function handleRequest(req, res) {
     if (env.kind !== 'desktop' || env.status !== 'running' || !env.provider_id) throw new HttpError(409, 'Choose a running desktop environment to view.');
     const stream = await getSolariDesktopStream((await getSecret(org.id, 'solari')), env.provider_id);
     return sendJson(res, 200, stream);
+  }
+  const environmentPause = pathMatch(path, /^\/api\/environments\/([^/]+)\/pause$/);
+  if (environmentPause && method === 'POST') {
+    requireRole(context, 'manager');
+    const env = await pauseEnvironment(org.id, environmentPause[0], await getSecret(org.id, 'solari'));
+    await event(org.id, 'environment.paused', { environmentId: env.id, kind: env.kind }, context);
+    return sendJson(res, 200, { id: env.id, status: env.status });
+  }
+  const environmentResume = pathMatch(path, /^\/api\/environments\/([^/]+)\/resume$/);
+  if (environmentResume && method === 'POST') {
+    requireRole(context, 'manager');
+    const env = await resumeEnvironment(org.id, environmentResume[0], await getSecret(org.id, 'solari'));
+    await event(org.id, 'environment.resumed', { environmentId: env.id, kind: env.kind }, context);
+    return sendJson(res, 200, { id: env.id, status: env.status });
+  }
+  const environmentSnapshots = pathMatch(path, /^\/api\/environments\/([^/]+)\/snapshots$/);
+  if (environmentSnapshots && method === 'POST') {
+    requireRole(context, 'manager');
+    const environmentId = environmentSnapshots[0];
+    const row = await get('SELECT kind,status FROM environments WHERE id=? AND org_id=?', environmentId, org.id);
+    if (!row) throw new HttpError(404, 'Environment not found.');
+    if (!['sandbox', 'desktop'].includes(row.kind) || row.status !== 'running') throw new HttpError(409, 'Choose a running sandbox or desktop environment to snapshot.');
+    const snapshot = await createEnvironmentSnapshot(org.id, environmentId, await getSecret(org.id, 'solari'), body.name == null ? `Snapshot ${now()}` : cleanString(body.name, 'Snapshot name', 80));
+    if (typeof snapshot.snapshotId !== 'string' || !snapshot.snapshotId || snapshot.snapshotId.length > 2048) throw new HttpError(502, 'Solari returned an invalid snapshot reference.');
+    await transaction(async () => {
+      await lockOrganization(org.id);
+      const current = await get('SELECT metadata FROM environments WHERE id=? AND org_id=?', environmentId, org.id);
+      if (!current) throw new HttpError(404, 'Environment not found.');
+      const metadata = parseJson(current.metadata, {}) || {};
+      const snapshots = Array.isArray(metadata.snapshots) ? metadata.snapshots : [];
+      snapshots.push(snapshot);
+      await run('UPDATE environments SET metadata=? WHERE id=? AND org_id=?', JSON.stringify({ ...metadata, snapshots }), environmentId, org.id);
+    });
+    await event(org.id, 'environment.snapshot_created', { environmentId, snapshotId: snapshot.snapshotId, name: snapshot.name }, context);
+    return sendJson(res, 201, snapshot);
+  }
+  const environmentRevert = pathMatch(path, /^\/api\/environments\/([^/]+)\/revert$/);
+  if (environmentRevert && method === 'POST') {
+    requireRole(context, 'manager');
+    const snapshotId = cleanString(body.snapshotId, 'Snapshot reference', 2048);
+    const env = await get('SELECT kind,status,metadata FROM environments WHERE id=? AND org_id=?', environmentRevert[0], org.id);
+    if (!env) throw new HttpError(404, 'Environment not found.');
+    const snapshots = (parseJson(env.metadata, {}) || {}).snapshots;
+    if (!Array.isArray(snapshots) || !snapshots.some((snapshot) => snapshot?.snapshotId === snapshotId)) throw new HttpError(404, 'Snapshot not found for this environment.');
+    if (env.status !== 'running') throw new HttpError(409, 'Resume the environment before restoring a snapshot.');
+    await revertEnvironmentSnapshot(org.id, environmentRevert[0], await getSecret(org.id, 'solari'), snapshotId);
+    await event(org.id, 'environment.snapshot_restored', { environmentId: environmentRevert[0], snapshotId }, context);
+    return sendJson(res, 200, { ok: true, id: environmentRevert[0] });
   }
   const environmentPath = pathMatch(path, /^\/api\/environments\/([^/]+)$/);
   if (environmentPath && method === 'DELETE') {

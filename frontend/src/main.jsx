@@ -331,11 +331,11 @@ function EnvironmentsPanel({ environments, manager, actions }) {
         {manager && <div className="environment-actions">
           {supportsSnapshots && running && <Button kind="btn-small" onClick={() => actions('pause-environment', env.id)}>Pause</Button>}
           {supportsSnapshots && paused && <Button kind="btn-small" onClick={() => actions('resume-environment', env.id)}>Resume</Button>}
-          {supportsSnapshots && active && <Button kind="btn-small" onClick={() => actions('snapshot-environment', env.id)}>Save snapshot</Button>}
+          {supportsSnapshots && running && <Button kind="btn-small" onClick={() => actions('snapshot-environment', env.id)}>Save snapshot</Button>}
           {active && <Button kind="btn-small btn-danger" onClick={() => actions('stop-environment', env.id)}>Stop</Button>}
           {env.kind === 'desktop' && running && <a className="btn btn-small" href={'/live?environmentId=' + encodeURIComponent(env.id)} target="_blank" rel="noopener">Watch</a>}
         </div>}
-        {manager && supportsSnapshots && snapshots.length > 0 && <div className="snapshot-list" aria-label="Saved snapshots">
+        {manager && supportsSnapshots && running && snapshots.length > 0 && <div className="snapshot-list" aria-label="Saved snapshots">
           {snapshots.map((snapshot) => <div className="snapshot-row" key={snapshot.snapshotId}>
             <span><b>{snapshot.name || 'Snapshot'}</b><small>{stamp(snapshot.createdAt)}</small></span>
             <Button kind="btn-small" onClick={() => actions('revert-environment', env.id, snapshot)}>Revert</Button>
