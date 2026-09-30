@@ -4,6 +4,16 @@ Local prototype for versioned AI employee specs, policy-gated tasks, evaluations
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the as-built stack and its differences from the research proposal.
 
+## Run with Docker
+
+With Docker Compose installed, start the app and its persistent local database with:
+
+```sh
+docker compose up --build
+```
+
+Open `http://127.0.0.1:4173`. Compose builds the Vite frontend and serves it from the Node backend. Local password auth and SQLite work out of the box; SQLite data persists in the `crewos_data` volume. `docker compose down` keeps that data, while `docker compose down -v` deletes it. The app does not use Redis or require a separate local PostgreSQL service. To use Neon instead, copy `.env.example` to `.env` and set the matching `DATABASE_URL` and `NEON_AUTH_BASE_URL` values for the same Neon branch; Compose loads `.env` when present. Keep `APP_MASTER_KEY` set if the app needs to encrypt integration keys.
+
 ## Run locally
 
 - Node.js 22.5 or newer
