@@ -20,6 +20,7 @@ import {
   TOOL_CATALOG, verifySandboxEcho, verifySimulatedRefund, workflowProgress, formatMediaEvidence, memoryMediaType,
 } from 'solari-crew-core';
 import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
+import { createOrganizationPolicy, listOrganizationPolicies, updateOrganizationPolicy } from './build/policy-routes.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
@@ -2132,25 +2133,23 @@ async function handleRequest(req, res) {
   }
 
   if (path === '/api/policies' && method === 'GET') {
-    const policies = (await all('SELECT * FROM policies WHERE org_id=? ORDER BY tool,effect,name', org.id)).map((row) => ({ ...row, condition: parseJson(row.condition, {}), active: Boolean(row.active) }));
-    return sendJson(res, 200, { policies, tools: await toolCatalog(org.id) });
+    return sendJson(res, 200, await listOrganizationPolicies(org.id, toolCatalog));
   }
   if (path === '/api/policies' && method === 'POST') {
     requireRole(context, 'admin');
     let policy;
-    try { policy = await savePolicy(org.id, body, await toolCatalog(org.id)); }
+    try { policy = await createOrganizationPolicy(org.id, body, await toolCatalog(org.id)); }
     catch (error) { if (error instanceof PolicyValidationError) throw new HttpError(400, error.message); throw error; }
     (await event(org.id, 'policy.created', { policyId: policy.id, tool: policy.tool, effect: policy.effect }, context));
-    return sendJson(res, 201, { ...policy, condition: parseJson(policy.condition, {}) });
+    return sendJson(res, 201, policy);
   }
   const policyPath = pathMatch(path, /^\/api\/policies\/([^/]+)$/);
   if (policyPath && method === 'PATCH') {
     requireRole(context, 'admin');
-    const policy = (await get('SELECT * FROM policies WHERE org_id=? AND id=?', org.id, policyPath[0]));
+    const policy = await updateOrganizationPolicy(org.id, policyPath[0], body.active);
     if (!policy) throw new HttpError(404, 'Policy not found.');
-    (await run('UPDATE policies SET active=? WHERE id=? AND org_id=?', body.active ? 1 : 0, policy.id, org.id));
     (await event(org.id, 'policy.updated', { policyId: policy.id, active: Boolean(body.active) }, context));
-    return sendJson(res, 200, { ...policy, active: Boolean(body.active) });
+    return sendJson(res, 200, policy);
   }
 
   if (path === '/api/mcp-connections' && method === 'GET') {

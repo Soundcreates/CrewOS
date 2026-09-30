@@ -81,7 +81,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 
 | Report proposal | Current implementation |
 | --- | --- |
-| TypeScript / Node.js | Node.js ESM; EmployeeSpec, policy, and memory modules are TypeScript compiled to ESM before npm start/dev/test; most other backend modules remain JavaScript |
+| TypeScript / Node.js | Node.js ESM; EmployeeSpec, policy engine/API data operations, and memory modules are TypeScript compiled to ESM before npm start/dev/test; most routing, database, and provider adapters remain JavaScript |
 | PostgreSQL as the structured database | Neon PostgreSQL and Managed Better Auth required in production; SQLite with local password auth for development; live acceptance remains open |
 | Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `backend/server.mjs` |
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |

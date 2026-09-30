@@ -303,6 +303,14 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   const refundPolicy = policies.json().policies.find((item) => item.tool === 'payments.refund' && item.name === 'Escalate refunds over $500');
   assert.ok(refundPolicy?.active);
   assert.deepEqual(refundPolicy.condition, { amount: { gt: 500 } });
+  const createdPolicy = await request('POST', '/api/policies', { cookie: ownerCookie, body: { name: 'Route migration check', tool: 'jira.create_issue', effect: 'DENY', condition: {} } });
+  assert.equal(createdPolicy.statusCode, 201, createdPolicy.body);
+  assert.deepEqual(createdPolicy.json().condition, {});
+  const disabledPolicy = await request('PATCH', `/api/policies/${createdPolicy.json().id}`, { cookie: ownerCookie, body: { active: false } });
+  assert.equal(disabledPolicy.statusCode, 200, disabledPolicy.body);
+  assert.equal(disabledPolicy.json().active, false);
+  const invalidPolicy = await request('POST', '/api/policies', { cookie: ownerCookie, body: { name: '', tool: 'jira.create_issue', effect: 'INVALID' } });
+  assert.equal(invalidPolicy.statusCode, 400);
 
   const suites = await request('GET', '/api/simulations', { cookie: ownerCookie });
   assert.equal(suites.statusCode, 200, suites.body);
