@@ -192,6 +192,15 @@ a { color: inherit; }
 .approval-list, .activity-list, .list-stack { display: grid; }
 .approval-item { display: grid; grid-template-columns: 31px 1fr; gap: 10px; padding: 13px 0; border-bottom: 1px solid #edf1ee; }
 .approval-item:last-child { border-bottom: 0; }
+.environment-item { grid-template-columns: 31px minmax(0,1fr) auto; align-items: start; }
+.environment-details { min-width: 0; }
+.environment-details p { white-space: normal; }
+.environment-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.snapshot-list { grid-column: 2 / -1; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid #edf1ee; }
+.snapshot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.snapshot-row b, .snapshot-row small { display: block; }
+.snapshot-row b { font-size: 10px; }
+.snapshot-row small { margin-top: 2px; color: var(--muted); font-size: 9px; }
 .approval-icon { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 9px; background: var(--orange-soft); color: #d66848; font: 14px var(--mono); }
 .approval-copy { min-width: 0; }
 .approval-copy b { display: block; margin: 1px 0 3px; font-size: 11px; }
