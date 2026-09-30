@@ -72,6 +72,7 @@ function createHarness({ width = 200, height = 100, dpr = 1, reducedMotion = fal
   };
   const frames = new Map();
   let nextFrame = 1;
+  let clock = 0;
   let resizeObserver;
   let intersectionObserver;
   class ResizeObserverMock {
@@ -87,7 +88,7 @@ function createHarness({ width = 200, height = 100, dpr = 1, reducedMotion = fal
     trigger(isIntersecting) { this.callback([{ target: this.target, isIntersecting }]); }
   }
 
-  const keys = ['window', 'document', 'ResizeObserver', 'IntersectionObserver', 'requestAnimationFrame', 'cancelAnimationFrame'];
+  const keys = ['window', 'document', 'ResizeObserver', 'IntersectionObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'];
   const descriptors = new Map(keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   Object.assign(globalThis, {
     window: windowMock,
@@ -96,6 +97,7 @@ function createHarness({ width = 200, height = 100, dpr = 1, reducedMotion = fal
     IntersectionObserver: intersection ? IntersectionObserverMock : undefined,
     requestAnimationFrame(callback) { const id = nextFrame++; frames.set(id, callback); return id; },
     cancelAnimationFrame(id) { frames.delete(id); },
+    performance: { now: () => clock },
   });
 
   return {
@@ -107,6 +109,7 @@ function createHarness({ width = 200, height = 100, dpr = 1, reducedMotion = fal
       const callback = frames.get(id);
       assert.ok(callback, `expected animation frame ${id} to be pending`);
       frames.delete(id);
+      clock = timestamp;
       callback(timestamp);
     },
     cleanup() {
@@ -304,7 +307,7 @@ test('moves desks and rooms, resizes rooms, and restores canceled layout edits',
     h.canvas.dispatch('pointermove', { pointerId: 12, clientX: 175, clientY: 83, preventDefault() {} });
     assert.ok(Math.abs(desk.x - .78) < 1e-9);
     assert.ok(Math.abs(desk.y - .58) < 1e-9);
-    assert.ok(h.styles.some(([key, value]) => key === 'strokeStyle' && value === '#236b53'), 'selected desk receives its selected stroke');
+    assert.ok(h.styles.some(([key, value]) => key === 'strokeStyle' && value === '#4e5fe8'), 'selected desk receives its selected stroke');
     h.canvas.dispatch('pointerup');
     assert.equal(activated.length, 0, 'moving a desk does not activate it');
 
@@ -387,5 +390,85 @@ test('uses legacy media listeners and handles hover cursors and ignored nonprima
     assert.equal(h.canvas.style.cursor, 'default');
     mounted.destroy();
     assert.equal(h.media.listenerCount, 0, 'legacy preference listener is removed on destroy');
+  } finally { h.cleanup(); }
+});
+
+test('draws the coffee station, team table, and named employee sprite', () => {
+  const h = createHarness({ width: 720, height: 420 });
+  try {
+    const office = {
+      rooms: [], desks: [],
+      employees: [{ id: 'mina', name: 'Mina Patel', avatar: 'MP', activity: 'idle' }],
+      employeePositions: new Map([['mina', { x: .2, y: .3 }]]),
+    };
+    const mounted = mountOfficeCanvas(h.canvas, office);
+    const labels = h.calls.filter(([method]) => method === 'fillText').map(([, text]) => text);
+    assert.ok(labels.includes('Coffee machine'), 'coffee machine is named on the map');
+    assert.ok(labels.includes('Team table'), 'conference table is named on the map');
+    assert.ok(labels.includes('Mina'), 'employee name is drawn');
+    assert.ok(labels.includes('MP'), 'employee initials are drawn');
+    assert.ok(h.calls.some(([method, ...args]) => method === 'arc' && args[2] >= 13 && args[2] <= 20), 'worker sprite includes a recognizable avatar circle');
+    mounted.destroy();
+  } finally { h.cleanup(); }
+});
+
+test('coffee break only starts when an eligible employee is present', () => {
+  const h = createHarness();
+  try {
+    const mounted = mountOfficeCanvas(h.canvas, { employees: [], employeePositions: new Map() });
+    assert.equal(typeof mounted.startCoffeeBreak, 'function', 'mount exposes the scripted coffee routine');
+    assert.equal(mounted.startCoffeeBreak(), false);
+    mounted.destroy();
+  } finally { h.cleanup(); }
+});
+
+test('coffee break animates to the station, shows its cup cue, then returns the worker home', () => {
+  const h = createHarness({ width: 720, height: 420 });
+  try {
+    const office = {
+      rooms: [], desks: [],
+      employees: [{ id: 'mina', name: 'Mina Patel', avatar: 'MP', activity: 'idle' }],
+      employeePositions: new Map([['mina', { x: .2, y: .3 }]]),
+    };
+    const mounted = mountOfficeCanvas(h.canvas, office);
+    const nameX = () => h.calls.filter(([method, text]) => method === 'fillText' && text === 'Mina').at(-1)?.[2];
+    const homeX = nameX();
+    assert.equal(mounted.startCoffeeBreak(), true);
+    assert.ok(h.frames.size > 0, 'routine is advanced by animation frames');
+
+    const cues = [];
+    for (let time = 0; time <= 20_000 && h.frames.size; time += 400) {
+      const from = h.calls.length;
+      h.runFrame(undefined, time);
+      cues.push(...h.calls.slice(from).filter(([method]) => method === 'fillText').map(([, text]) => text));
+    }
+    const xPositions = h.calls.filter(([method, text]) => method === 'fillText' && text === 'Mina').map((call) => call[2]);
+    assert.ok(Math.max(...xPositions) - Math.min(...xPositions) > 5, 'worker moves during the break');
+    assert.ok(cues.some((text) => /coffee break|steam|☕|♨/iu.test(text)), 'active break draws a cup or steam cue');
+    assert.ok(Math.abs(nameX() - homeX) < 1e-6, 'worker returns to the starting position');
+    mounted.destroy();
+  } finally { h.cleanup(); }
+});
+
+test('reduced motion keeps a coffee break static while frames advance', () => {
+  const h = createHarness({ reducedMotion: true, width: 720, height: 420 });
+  try {
+    const office = {
+      rooms: [], desks: [],
+      employees: [{ id: 'mina', name: 'Mina Patel', avatar: 'MP', activity: 'idle' }],
+      employeePositions: new Map([['mina', { x: .2, y: .3 }]]),
+    };
+    const mounted = mountOfficeCanvas(h.canvas, office);
+    assert.equal(mounted.startCoffeeBreak(), true);
+    const samples = [];
+    for (const time of [0, 500, 1000, 2500, 5000, 10_000]) {
+      if (!h.frames.size) break;
+      const from = h.calls.length;
+      h.runFrame(undefined, time);
+      const position = h.calls.slice(from).filter(([method, text]) => method === 'fillText' && text === 'Mina').at(-1)?.[2];
+      if (position !== undefined) samples.push(position);
+    }
+    assert.ok(samples.length <= 1 || samples.every((x) => Math.abs(x - samples[0]) < 1e-6), 'reduced motion does not animate worker travel');
+    mounted.destroy();
   } finally { h.cleanup(); }
 });
