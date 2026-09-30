@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../lib/api.js';
-import { isManager, pretty, stamp } from '../lib/format.js';
+import { initials, isManager, pretty, stamp } from '../lib/format.js';
 import { Badge, Button, Empty, Heading, Panel } from '../components/ui.jsx';
 
 export function MemoryPage({ data, session, actions, notify }) {
