@@ -75,7 +75,8 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 - Employee specs, versions, workflow/task state, events, integrations, meetings, simulations, and relational memory are stored in SQLite or PostgreSQL.
 - Agent messages store a type, content, evidence IDs, and optional delegation goal. Delegation requests remain pending until a manager accepts or declines; acceptance creates a linked workflow that still passes through the planner, policy, executor, and verifier.
 - Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenAI embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
-- Solari handles isolated browser, desktop, and sandbox execution. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
+- Solari handles isolated browser, desktop, and sandbox execution. Manager-only sandbox and desktop controls can save named snapshots, pause/resume an environment, and restore a saved snapshot; snapshot IDs are stored as workspace-scoped environment metadata. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
+- Jira API calls run from the backend Jira adapter, and outbound MCP requests run from the backend policy gateway. Those calls pass through app authorization and policy checks but do not execute inside a Solari guest; reconcile this boundary with the report's broad isolation statement before production acceptance.
 
 ## Difference from the report's proposal
 
@@ -88,6 +89,7 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 | 2D canvas renderer | Native Canvas 2D office renderer |
 | Pinecone or Chroma vector store | Optional Pinecone plus SQLite fallback |
 | Multimodal memory | Supported images and audio are converted to source-labeled text and use the document memory provenance/retrieval path; originals are not retained, and video/Solari replay ingestion is not implemented |
+| All agent actions execute inside Solari environments | Browser, desktop, and sandbox tools do; Jira API and external MCP requests execute from the backend policy gateway, so the intended isolation boundary needs reconciliation |
 | WebSocket office updates | Authenticated WebSocket change notifications plus HTTP refreshes |
 | External MCP execution with verification | Discovery is available; a trusted operator verifier module is supported, but dispatch stays blocked until one is configured and independently verifies each action |
 
