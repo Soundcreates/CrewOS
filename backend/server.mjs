@@ -24,6 +24,7 @@ import { createOrganizationPolicy, listOrganizationPolicies, updateOrganizationP
 import { listEmployees } from './build/employee-routes.js';
 import { getOrganizationOverview } from './build/overview-route.js';
 import { listRecentRefunds } from './build/refunds-route.js';
+import { collectSolariUsageSessionIds } from './build/solari-usage-route.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createEnvironmentSnapshot, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, pauseEnvironment, revertEnvironmentSnapshot, resumeEnvironment, runSolariTool } from './lib/solari.mjs';
@@ -3113,19 +3114,7 @@ async function handleRequest(req, res) {
         all("SELECT output,created_at FROM tool_runs WHERE org_id=? AND tool='solari.browser.open' AND status='completed' ORDER BY created_at DESC LIMIT 100", org.id),
         all('SELECT evidence,created_at FROM simulation_runs WHERE org_id=? ORDER BY created_at DESC LIMIT 100', org.id),
       ]);
-      const sessionMap = new Map();
-      const rememberSession = (sessionId, createdAt) => {
-        if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 2048) return;
-        const current = sessionMap.get(sessionId);
-        if (!current || String(createdAt) > current) sessionMap.set(sessionId, String(createdAt || ''));
-      };
-      for (const row of environments) rememberSession(row.provider_id, row.created_at);
-      for (const row of toolRuns) rememberSession(parseJson(row.output, {})?.sessionId, row.created_at);
-      for (const row of simulationRuns) {
-        const evidenceList = parseJson(row.evidence, []);
-        for (const evidence of Array.isArray(evidenceList) ? evidenceList : []) rememberSession(evidence?.replaySessionId, row.created_at);
-      }
-      const sessionIds = [...sessionMap].sort((left, right) => right[1].localeCompare(left[1])).map(([sessionId]) => sessionId);
+      const sessionIds = collectSolariUsageSessionIds(environments, toolRuns, simulationRuns);
       const usage = await getSolariUsageSessions(apiKey, sessionIds);
       return sendJson(res, 200, { available: true, fetchedAt: now(), usage });
     } catch (error) {
