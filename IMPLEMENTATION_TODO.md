@@ -15,7 +15,8 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Move OpenAI planning, embedding, image-description, and transcription adapters into compiled TypeScript with typed response boundaries and a mocked-provider regression.
 - [x] Move Jira OAuth and Jira Cloud API adapters into compiled TypeScript behind the existing module path; mocked OAuth coverage checks callback scopes, token exchange, and granted-site filtering.
 - [x] Move the trusted MCP postcondition verifier loader into compiled TypeScript; existing checks cover named/default exports, invalid modules, and disabled configuration.
-- [in_progress] Continue the broader backend TypeScript migration; the main API dispatcher, database layer, Solari adapter, and MCP transport/discovery adapter remain JavaScript ESM.
+- [x] Move Solari browser-session validation and public-host DNS checks into compiled TypeScript; existing checks cover endpoint identity, unsafe destinations, and private IP ranges.
+- [in_progress] Continue the broader backend TypeScript migration; the main API dispatcher, database layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript ESM.
 - [ ] Validate service-backed behavior and finish the report's live demo/deployment gates.
 
 ## Current item: live service acceptance
@@ -58,7 +59,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 ## Report technology alignment
 
-- [~] LLM-independent EmployeeSpec, policy evaluation, simulation, meeting, memory-helper, tool-validation, and workflow-progress modules are in the standalone `solari-crew-core` npm workspace under `lib/`; frontend and backend import that package by name. The dashboard overview/employee directory, policy API data operations, Neon auth/cookie helpers, OpenAI and Jira adapters, MCP verifier loader, memory engine, and policy engine are also compiled TypeScript modules under `backend/src/`; the main API dispatcher, database layer, Solari adapter, and MCP transport/discovery adapter remain JavaScript ESM.
+- [~] LLM-independent EmployeeSpec, policy evaluation, simulation, meeting, memory-helper, tool-validation, and workflow-progress modules are in the standalone `solari-crew-core` npm workspace under `lib/`; frontend and backend import that package by name. The dashboard overview/employee directory, policy API data operations, Neon auth/cookie helpers, OpenAI and Jira adapters, MCP verifier loader, Solari browser-session and DNS guards, memory engine, and policy engine are also compiled TypeScript modules under `backend/src/`; the main API dispatcher, database layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript ESM.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
 - [~] Dashboard uses React in a standard Vite workspace under `frontend/`; production build passes, while browser interaction acceptance remains to be verified.
