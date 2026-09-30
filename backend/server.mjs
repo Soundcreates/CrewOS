@@ -23,6 +23,7 @@ import { checkPolicy, savePolicy, seedPolicies } from './build/policy.js';
 import { createOrganizationPolicy, listOrganizationPolicies, updateOrganizationPolicy } from './build/policy-routes.js';
 import { listEmployees } from './build/employee-routes.js';
 import { getOrganizationOverview } from './build/overview-route.js';
+import { listRecentRefunds } from './build/refunds-route.js';
 import { callMcpTool, cancelMcpTask, discoverMcpTools, updateMcpTask, validateMcpEndpoint, verifyMcpToolResult } from './lib/mcp.mjs';
 import { createJiraIssue, deleteJiraIssue, exchangeJiraAuthorizationCode, jiraAuthorizationUrl, jiraIssueCreatedAfter, jiraIssueExists, jiraSites, listJiraProjects, validateJiraProject } from './lib/jira.mjs';
 import { closeEnvironment, closeWorkflowBrowserSession, createSolariEnvironment, createSolariProfile, deleteSolariProfile, getSolariUsageSessions, getWorkflowBrowserFrame, getSolariDesktopStream, getSolariReplayUrl, listSolariProfiles, runSolariTool } from './lib/solari.mjs';
@@ -3044,7 +3045,7 @@ async function handleRequest(req, res) {
   }
   if (path === '/api/refunds' && method === 'GET') {
     requireRole(context, 'manager');
-    return sendJson(res, 200, (await all('SELECT r.id,r.workflow_id,r.employee_id,r.case_id,r.amount,r.currency,r.status,r.created_at,e.name AS employee_name FROM simulated_refunds r JOIN employees e ON e.id=r.employee_id WHERE r.org_id=? ORDER BY r.created_at DESC LIMIT 100', org.id)));
+    return sendJson(res, 200, await listRecentRefunds(org.id));
   }
   if (path === '/api/events' && method === 'GET') {
     const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') || 80)));
