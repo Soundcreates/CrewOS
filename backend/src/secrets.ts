@@ -1,0 +1,55 @@
+import { Buffer } from 'node:buffer';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { get, id, now, run } from '../lib/db.mjs';
+
+let cachedKey: Buffer | undefined;
+
+function env(): Record<string, string | undefined> {
+  return (globalThis as typeof globalThis & { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+}
+
+function vaultKey(): Buffer {
+  const masterKey = env().APP_MASTER_KEY;
+  if (!masterKey || masterKey.length < 24) throw new Error('Set APP_MASTER_KEY (at least 24 characters) before storing integration secrets.');
+  return cachedKey ??= scryptSync(masterKey, 'crewos-integration-vault-v1', 32);
+}
+
+export function encryptSecret(secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', vaultKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64url');
+}
+
+export function decryptSecret(value: string): string {
+  const payload = Buffer.from(value, 'base64url');
+  const decipher = createDecipheriv('aes-256-gcm', vaultKey(), payload.subarray(0, 12));
+  decipher.setAuthTag(payload.subarray(12, 28));
+  return Buffer.concat([decipher.update(payload.subarray(28)), decipher.final()]).toString('utf8');
+}
+
+export async function getSecret(orgId: string, provider: string): Promise<string | null | undefined> {
+  const row = await get<{ secret_ciphertext?: unknown }>('SELECT secret_ciphertext FROM integrations WHERE org_id=? AND provider=?', orgId, provider);
+  if (typeof row?.secret_ciphertext === 'string' && row.secret_ciphertext) return decryptSecret(row.secret_ciphertext);
+  const environment = env();
+  return provider === 'solari' ? environment.SOLARI_API_KEY : provider === 'openai' ? environment.OPENAI_API_KEY : null;
+}
+
+export async function storeSecret(orgId: string, userId: string, provider: string, secret: string, config: Record<string, unknown> = {}): Promise<unknown> {
+  if (!['solari', 'openai', 'jira'].includes(provider)) throw new Error('Unsupported integration.');
+  if (typeof secret !== 'string' || secret.length < 12 || secret.length > 4096) throw new Error('Integration key must be between 12 and 4096 characters.');
+  const ciphertext = encryptSecret(secret);
+  const label = provider === 'solari' ? 'Solari' : provider === 'jira' ? 'Jira Cloud' : 'OpenAI';
+  const timestamp = now();
+  return get('INSERT INTO integrations(id,org_id,provider,display_name,secret_ciphertext,config,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,provider) DO UPDATE SET secret_ciphertext=excluded.secret_ciphertext,config=excluded.config,status=excluded.status,updated_at=excluded.updated_at RETURNING id,provider,display_name,status,config,updated_at', id('int'), orgId, provider, label, ciphertext, JSON.stringify(config), 'connected', timestamp, timestamp);
+}
+
+export async function replaceSecret(orgId: string, provider: string, secret: string): Promise<void> {
+  const ciphertext = encryptSecret(secret);
+  const result = await run('UPDATE integrations SET secret_ciphertext=?,updated_at=? WHERE org_id=? AND provider=?', ciphertext, now(), orgId, provider);
+  if (!result.changes) throw new Error('Integration is not connected.');
+}
+
+export async function removeSecret(orgId: string, provider: string): Promise<void> {
+  await run('DELETE FROM integrations WHERE org_id=? AND provider=?', orgId, provider);
+}
