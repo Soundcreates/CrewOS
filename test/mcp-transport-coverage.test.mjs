@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import https from 'node:https';
+import dnsPromises from 'node:dns/promises';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import {
   callMcpTool,
   cancelMcpTask,
+  createPinnedMcpLookup,
   discoverMcpTools,
   updateMcpTask,
+  validateMcpEndpoint,
+  verifyMcpToolResult,
 } from '../backend/lib/mcp.mjs';
 
 const endpoint = 'https://93.184.216.34/mcp';
@@ -244,4 +248,29 @@ test('transport reports HTTP, JSON-RPC, invalid response, and response-size fail
   await assert.rejects(discover(), /invalid JSON-RPC response/);
   mode = 'large';
   await assert.rejects(discover(), /exceeded the 1 MB limit/);
+});
+
+test('endpoint validation reports DNS lookup failures without making network requests', async (t) => {
+  const originalLookup = dnsPromises.lookup;
+  dnsPromises.lookup = async () => { throw new Error('blocked test lookup'); };
+  syncBuiltinESMExports();
+  t.after(() => {
+    dnsPromises.lookup = originalLookup;
+    syncBuiltinESMExports();
+  });
+
+  await assert.rejects(validateMcpEndpoint('https://mcp.example.test/server'), /host could not be resolved/);
+});
+
+test('pinned transport rejects malformed address records', () => {
+  assert.throws(() => createPinnedMcpLookup([{ address: 'not-an-ip-address' }]), /public IP addresses/);
+});
+
+test('tool result verification converts verifier exceptions into unverified evidence', async () => {
+  const output = { ok: true, content: [{ type: 'text', text: 'remote result' }] };
+  const result = await verifyMcpToolResult(output, async () => { throw new Error('verifier unavailable'); });
+  assert.deepEqual(result, {
+    verified: false,
+    evidence: { result: output, reason: 'The local postcondition verifier failed.' },
+  });
 });
