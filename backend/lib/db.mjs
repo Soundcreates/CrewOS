@@ -414,6 +414,18 @@ const migrations = [
       await client.query('CREATE INDEX IF NOT EXISTS idx_agent_delegation_status ON agent_messages(org_id,type,delegation_status,created_at)');
     },
   },
+  {
+    version: 10,
+    name: 'openrouter-provider-migration',
+    sqlite: () => db.exec(`UPDATE integrations SET provider='openrouter',display_name='OpenRouter',status='reconnect'
+      WHERE provider='openai' AND NOT EXISTS (
+        SELECT 1 FROM integrations current WHERE current.org_id=integrations.org_id AND current.provider='openrouter'
+      )`),
+    postgres: (client) => client.query(`UPDATE integrations SET provider='openrouter',display_name='OpenRouter',status='reconnect'
+      WHERE provider='openai' AND NOT EXISTS (
+        SELECT 1 FROM integrations current WHERE current.org_id=integrations.org_id AND current.provider='openrouter'
+      )`),
+  },
 ];
 
 function validateMigrationHistory(rows) {

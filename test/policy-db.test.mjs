@@ -8,7 +8,7 @@ import { buildMeetingMemoryBody } from 'solari-crew-core';
 const directory = mkdtempSync(join(tmpdir(), 'solari-policy-test-'));
 process.env.DATABASE_FILE = join(directory, 'test.sqlite');
 delete process.env.DATABASE_URL;
-delete process.env.OPENAI_API_KEY;
+delete process.env.OPENROUTER_API_KEY;
 delete process.env.PINECONE_API_KEY;
 delete process.env.PINECONE_INDEX_HOST;
 

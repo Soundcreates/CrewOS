@@ -29,17 +29,17 @@ export function decryptSecret(value: string): string {
 }
 
 export async function getSecret(orgId: string, provider: string): Promise<string | null | undefined> {
-  const row = await get<{ secret_ciphertext?: unknown }>('SELECT secret_ciphertext FROM integrations WHERE org_id=? AND provider=?', orgId, provider);
-  if (typeof row?.secret_ciphertext === 'string' && row.secret_ciphertext) return decryptSecret(row.secret_ciphertext);
+  const row = await get<{ secret_ciphertext?: unknown; status?: string }>('SELECT secret_ciphertext,status FROM integrations WHERE org_id=? AND provider=?', orgId, provider);
+  if (row?.status !== 'reconnect' && typeof row?.secret_ciphertext === 'string' && row.secret_ciphertext) return decryptSecret(row.secret_ciphertext);
   const environment = env();
-  return provider === 'solari' ? environment.SOLARI_API_KEY : provider === 'openai' ? environment.OPENAI_API_KEY : null;
+  return provider === 'solari' ? environment.SOLARI_API_KEY : provider === 'openrouter' ? environment.OPENROUTER_API_KEY : null;
 }
 
 export async function storeSecret(orgId: string, userId: string, provider: string, secret: string, config: Record<string, unknown> = {}): Promise<unknown> {
-  if (!['solari', 'openai', 'jira'].includes(provider)) throw new Error('Unsupported integration.');
+  if (!['solari', 'openrouter', 'jira'].includes(provider)) throw new Error('Unsupported integration.');
   if (typeof secret !== 'string' || secret.length < 12 || secret.length > 4096) throw new Error('Integration key must be between 12 and 4096 characters.');
   const ciphertext = encryptSecret(secret);
-  const label = provider === 'solari' ? 'Solari' : provider === 'jira' ? 'Jira Cloud' : 'OpenAI';
+  const label = provider === 'solari' ? 'Solari' : provider === 'jira' ? 'Jira Cloud' : 'OpenRouter';
   const timestamp = now();
   return get('INSERT INTO integrations(id,org_id,provider,display_name,secret_ciphertext,config,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(org_id,provider) DO UPDATE SET secret_ciphertext=excluded.secret_ciphertext,config=excluded.config,status=excluded.status,updated_at=excluded.updated_at RETURNING id,provider,display_name,status,config,updated_at', id('int'), orgId, provider, label, ciphertext, JSON.stringify(config), 'connected', timestamp, timestamp);
 }

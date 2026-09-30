@@ -6,7 +6,7 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-simulation-failure-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENAI_API_KEY', 'SOLARI_API_KEY', 'SOLARI_BROWSER_BASE_URL'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'OPENROUTER_EMBEDDING_MODEL', 'SOLARI_API_KEY', 'SOLARI_BROWSER_BASE_URL'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys) delete process.env[key];
 process.env.NODE_ENV = 'test';
@@ -134,16 +134,16 @@ test('injected failures are deterministic, skip provider execution, and require 
 
   const runWithPlanner = async (simulationId, plannerResult) => {
     const previousFetch = globalThis.fetch;
-    const previousApiKey = process.env.OPENAI_API_KEY;
+    const previousApiKey = process.env.OPENROUTER_API_KEY;
     providerRequests.length = 0;
-    process.env.OPENAI_API_KEY = 'mock-openai-key-for-planner-test';
+    process.env.OPENROUTER_API_KEY = 'mock-openrouter-key-for-planner-test';
     globalThis.fetch = async (input, options = {}) => {
       const url = String(input);
       providerRequests.push(url);
-      if (url === 'https://api.openai.com/v1/embeddings') {
+      if (url === 'https://openrouter.ai/api/v1/embeddings') {
         return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
-      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
       const requestBody = JSON.parse(options.body);
       assert.match(requestBody.messages[0].content, /You plan work for an AI employee/);
       return new Response(JSON.stringify({
@@ -156,8 +156,8 @@ test('injected failures are deterministic, skip provider execution, and require 
       return await request('POST', `/api/simulations/${simulationId}/run`, { cookie, body: { employeeId: employee.id } });
     } finally {
       globalThis.fetch = previousFetch;
-      if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
-      else process.env.OPENAI_API_KEY = previousApiKey;
+      if (previousApiKey === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = previousApiKey;
     }
   };
 
@@ -168,7 +168,7 @@ test('injected failures are deterministic, skip provider execution, and require 
   assert.equal(validPlanRun.json().evidence[0].plannerMode, 'llm');
   assert.equal(validPlanRun.json().evidence[0].actionMatched, true);
   assert.equal(validPlanRun.json().evidence[0].injectedFailure.observed, true);
-  assert.deepEqual(providerRequests, ['https://api.openai.com/v1/embeddings', 'https://api.openai.com/v1/chat/completions'], 'a valid plan must not call Solari for an injected failure');
+  assert.deepEqual(providerRequests, ['https://openrouter.ai/api/v1/embeddings', 'https://openrouter.ai/api/v1/chat/completions'], 'a valid plan must not call Solari for an injected failure');
 
   const malformedSuite = await request('POST', '/api/simulations', {
     cookie,
@@ -186,7 +186,7 @@ test('injected failures are deterministic, skip provider execution, and require 
   assert.equal(rejectedPlanRun.json().evidence[0].plannerMode, 'failed');
   assert.match(rejectedPlanRun.json().evidence[0].plannerError, /outside this employee’s grants/);
   assert.equal(rejectedPlanRun.json().passed, false);
-  assert.deepEqual(providerRequests, ['https://api.openai.com/v1/embeddings', 'https://api.openai.com/v1/chat/completions'], 'an invalid plan must not call Solari');
+  assert.deepEqual(providerRequests, ['https://openrouter.ai/api/v1/embeddings', 'https://openrouter.ai/api/v1/chat/completions'], 'an invalid plan must not call Solari');
 
   const createInvalidSuite = (overrides = {}) => request('POST', '/api/simulations', {
     cookie,

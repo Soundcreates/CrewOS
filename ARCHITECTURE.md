@@ -39,7 +39,7 @@ flowchart LR
   App --> Memory[backend/src/memory.ts · compiled ESM]
   Memory --> Sqlite
   Memory -. optional vectors .-> Pinecone[(Pinecone)]
-  App --> OpenAI[OpenAI API\nplanning · drafting · embeddings]
+  App --> OpenRouter[OpenRouter API\nplanning · drafting · embeddings]
   App --> Solari[Solari SDKs\nbrowser · desktop · sandbox]
   App --> Jira[Jira Cloud\nOAuth integration]
   App --> ExternalMcp[Workspace MCP servers]
@@ -62,7 +62,7 @@ flowchart LR
 ### Workflow and policy path
 
 1. A manager or MCP caller submits a task.
-2. `backend/server.mjs` loads the versioned EmployeeSpec, org-scoped memory, and granted tool catalog, then asks the planner for proposed steps when an OpenAI key is available.
+2. `backend/server.mjs` loads the versioned EmployeeSpec, org-scoped memory, and granted tool catalog, then asks the planner for proposed steps when an OpenRouter key is available.
 3. The policy layer checks every proposed action. Denials stop the workflow; approval-required actions pause for manager input.
 4. The executor routes approved calls to built-in providers. MCP connections can be registered and their tool schemas discovered. External MCP dispatch requires a trusted operator-provided ESM verifier (`MCP_VERIFIER_MODULE`), and its postcondition check runs after the result; absent, failed, or negative verification leaves the workflow unverified. The remote server's `readOnlyHint` is not trusted as verification. Verified completions and recorded terminal failures can become separately typed episodic memories.
 5. Events, tool runs, approvals, task status, simulation snapshots, and memory records are persisted in the database.
@@ -74,15 +74,15 @@ The queue is implemented in this application, not Temporal. Workers poll the dat
 - `backend/lib/db.mjs` uses Node's built-in SQLite and local password sessions in development. Production uses `pg.Pool` with Neon’s pooled PostgreSQL URL and requires `NEON_AUTH_BASE_URL` for the matching Managed Better Auth branch. Schema migrations use transaction-scoped advisory locks so they work through Neon’s transaction-mode pooler. The same-origin `/api/auth/neon/*` proxy preserves Neon’s httpOnly cookies and strips CrewOS-owned cookies; the API validates the Neon session before mapping the verified identity to the app's `users.auth_user_id`, workspace memberships, and role-scoped app session. Neon Auth owns passwords and identity; CrewOS retains workspace roles and invitations.
 - Employee specs, versions, workflow/task state, events, integrations, meetings, simulations, and relational memory are stored in SQLite or PostgreSQL.
 - Agent messages store a type, content, evidence IDs, and optional delegation goal. Delegation requests remain pending until a manager accepts or declines; acceptance creates a linked workflow that still passes through the planner, policy, executor, and verifier.
-- Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenAI embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
-- Solari handles isolated browser, desktop, and sandbox execution. Manager-only sandbox and desktop controls can save named snapshots, pause/resume an environment, and restore a saved snapshot; snapshot IDs are stored as workspace-scoped environment metadata. OpenAI handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
+- Memory retrieval uses local SQLite lexical/vector fallback. Pinecone dense retrieval is optional and isolated by organization namespace. OpenRouter embeddings are optional; without credentials, the app retains local retrieval and fallback planner behavior.
+- Solari handles isolated browser, desktop, and sandbox execution. Manager-only sandbox and desktop controls can save named snapshots, pause/resume an environment, and restore a saved snapshot; snapshot IDs are stored as workspace-scoped environment metadata. OpenRouter handles model calls. Jira credentials and other integration secrets entered in Settings are encrypted with `APP_MASTER_KEY`; external MCP bearer tokens are also encrypted.
 - Jira API calls run from the backend Jira adapter, and outbound MCP requests run from the backend policy gateway. Those calls pass through app authorization and policy checks but do not execute inside a Solari guest; reconcile this boundary with the report's broad isolation statement before production acceptance.
 
 ## Difference from the report's proposal
 
 | Report proposal | Current implementation |
 | --- | --- |
-| TypeScript / Node.js | Node.js ESM; EmployeeSpec, dashboard overview/employee directory, policy API data operations, recent-refund query, Solari provider-usage session aggregation, Neon auth/cookie helpers, encrypted integration-secret storage, CLI SDK client, OpenAI and Jira adapters, MCP verifier loader, Solari browser-session/DNS guards, SQL dialect translator, policy engine, and memory modules are TypeScript compiled to ESM before npm start/dev/test; the main API dispatcher, database persistence/migration layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript |
+| TypeScript / Node.js | Node.js ESM; EmployeeSpec, dashboard overview/employee directory, policy API data operations, recent-refund query, Solari provider-usage session aggregation, Neon auth/cookie helpers, encrypted integration-secret storage, CLI SDK client, OpenRouter and Jira adapters, MCP verifier loader, Solari browser-session/DNS guards, SQL dialect translator, policy engine, and memory modules are TypeScript compiled to ESM before npm start/dev/test; the main API dispatcher, database persistence/migration layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript |
 | PostgreSQL as the structured database | Neon PostgreSQL and Managed Better Auth required in production; SQLite with local password auth for development; live acceptance remains open |
 | Temporal durable workflows | Database-backed queue, leases, recovery, and a worker poller in `backend/server.mjs` |
 | React or Next.js dashboard | React dashboard built with Vite; the desktop viewer remains a small static page |

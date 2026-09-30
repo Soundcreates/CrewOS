@@ -6,13 +6,15 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-auth-api-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'SOLARI_API_KEY', 'SOLARI_BROWSER_BASE_URL'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_API_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENROUTER_API_KEY'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+for (const key of ['APP_MASTER_KEY', 'OPENROUTER_API_KEY']) delete process.env[key];
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = '';
 process.env.DATABASE_FILE = join(directory, 'auth-flow.sqlite');
 process.env.NEON_AUTH_BASE_URL = '';
 process.env.APP_ORIGIN = 'http://127.0.0.1:4173';
+process.env.APP_MASTER_KEY = 'offline-auth-flow-master-key';
 process.env.SOLARI_API_KEY = 'slr_test_usage_key';
 process.env.SOLARI_BROWSER_BASE_URL = 'https://solari.test';
 
@@ -79,6 +81,15 @@ test('signup, invitation roles, EmployeeSpec creation, and protected API access 
   assert.equal(ownerSignup.statusCode, 201);
   const ownerCookie = sessionCookie(ownerSignup);
   assert.equal((await request('GET', '/api/auth/me', { cookie: ownerCookie })).json().organization.role, 'owner');
+  const connectedOpenRouter = await request('PUT', '/api/integrations/openrouter', {
+    cookie: ownerCookie,
+    body: { secret: 'openrouter-integration-test-key' },
+  });
+  assert.equal(connectedOpenRouter.statusCode, 200, connectedOpenRouter.body);
+  assert.equal(connectedOpenRouter.json().provider, 'openrouter');
+  assert.equal(connectedOpenRouter.json().display_name, 'OpenRouter');
+  const integrations = await request('GET', '/api/integrations', { cookie: ownerCookie });
+  assert.equal(integrations.json().find((item) => item.provider === 'openrouter').configured, true);
 
   const inviteManager = await request('POST', '/api/members/invite', {
     cookie: ownerCookie,

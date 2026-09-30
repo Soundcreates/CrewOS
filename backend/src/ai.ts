@@ -1,4 +1,4 @@
-const OPENAI_URL = 'https://api.openai.com/v1';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
 export interface AIUsage {
   model: string;
@@ -10,7 +10,7 @@ export interface AIUsage {
 type UsageCallback = (usage: AIUsage) => Promise<unknown> | unknown;
 export type Base64Bytes = Uint8Array & { toString(encoding: 'base64'): string };
 
-interface OpenAIUsage {
+interface ProviderUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
@@ -18,13 +18,13 @@ interface OpenAIUsage {
 
 interface ChatResponse {
   model?: string;
-  usage?: OpenAIUsage;
+  usage?: ProviderUsage;
   choices?: Array<{ message?: { content?: unknown } }>;
 }
 
 interface EmbeddingResponse {
   model?: string;
-  usage?: OpenAIUsage;
+  usage?: ProviderUsage;
   data?: Array<{ embedding?: unknown }>;
 }
 
@@ -32,7 +32,7 @@ function env(): Record<string, string | undefined> {
   return (globalThis as typeof globalThis & { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 }
 
-function recordUsage(usage: OpenAIUsage | undefined, model: string, onUsage: UsageCallback | undefined, includeOutput: boolean) {
+function recordUsage(usage: ProviderUsage | undefined, model: string, onUsage: UsageCallback | undefined, includeOutput: boolean) {
   if (!usage || !onUsage) return undefined;
   return onUsage({
     model,
@@ -46,13 +46,13 @@ export async function llmJson(
   system: string,
   input: string,
   fallback: unknown,
-  apiKey: string | null | undefined = env().OPENAI_API_KEY,
+  apiKey: string | null | undefined = env().OPENROUTER_API_KEY,
   onUsage?: UsageCallback,
   modelOverride?: string,
 ): Promise<unknown> {
   if (!apiKey) return fallback;
-  const model = modelOverride || env().OPENAI_MODEL || 'gpt-4o-mini';
-  const response = await fetch(`${OPENAI_URL}/chat/completions`, {
+  const model = modelOverride || env().OPENROUTER_MODEL || 'openai/gpt-4o-mini';
+  const response = await fetch(`${OPENROUTER_URL}/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -62,7 +62,7 @@ export async function llmJson(
     }),
     signal: AbortSignal.timeout(25000),
   });
-  if (!response.ok) throw new Error(`LLM request failed (${response.status}). Check the server's OpenAI configuration.`);
+  if (!response.ok) throw new Error(`LLM request failed (${response.status}). Check the server's OpenRouter configuration.`);
   const data = await response.json() as ChatResponse;
   await recordUsage(data.usage, data.model || model, onUsage, true);
   const raw = data.choices?.[0]?.message?.content;
@@ -73,12 +73,12 @@ export async function llmJson(
 
 export async function embed(
   text: string,
-  apiKey: string | null | undefined = env().OPENAI_API_KEY,
+  apiKey: string | null | undefined = env().OPENROUTER_API_KEY,
   onUsage?: UsageCallback,
 ): Promise<number[] | null> {
   if (!apiKey || !text.trim()) return null;
-  const model = env().OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small';
-  const response = await fetch(`${OPENAI_URL}/embeddings`, {
+  const model = env().OPENROUTER_EMBEDDING_MODEL || 'openai/text-embedding-3-small';
+  const response = await fetch(`${OPENROUTER_URL}/embeddings`, {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({ model, input: text.slice(0, 8000) }),
@@ -93,12 +93,12 @@ export async function embed(
 export async function describeImage(
   bytes: Base64Bytes,
   mimeType: string,
-  apiKey: string | null | undefined = env().OPENAI_API_KEY,
+  apiKey: string | null | undefined = env().OPENROUTER_API_KEY,
   onUsage?: UsageCallback,
 ): Promise<string> {
-  if (!apiKey) throw new Error('OpenAI is not configured for image analysis.');
-  const model = env().OPENAI_MODEL || 'gpt-4o-mini';
-  const response = await fetch(`${OPENAI_URL}/chat/completions`, {
+  if (!apiKey) throw new Error('OpenRouter is not configured for image analysis.');
+  const model = env().OPENROUTER_MODEL || 'openai/gpt-4o-mini';
+  const response = await fetch(`${OPENROUTER_URL}/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -131,14 +131,14 @@ export async function describeImage(
 export async function transcribeAudio(
   bytes: Uint8Array,
   filename: string,
-  apiKey: string | null | undefined = env().OPENAI_API_KEY,
+  apiKey: string | null | undefined = env().OPENROUTER_API_KEY,
 ): Promise<string> {
-  if (!apiKey) throw new Error('OpenAI is not configured for audio transcription.');
+  if (!apiKey) throw new Error('OpenRouter is not configured for audio transcription.');
   const form = new FormData();
-  form.set('model', 'whisper-1');
+  form.set('model', env().OPENROUTER_TRANSCRIPTION_MODEL || 'openai/whisper-1');
   form.set('response_format', 'json');
   form.set('file', new Blob([new Uint8Array(bytes)]), filename);
-  const response = await fetch(`${OPENAI_URL}/audio/transcriptions`, {
+  const response = await fetch(`${OPENROUTER_URL}/audio/transcriptions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${apiKey}` },
     body: form,

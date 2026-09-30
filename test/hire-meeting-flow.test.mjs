@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { formatMediaEvidence, memoryMediaType, provenanceForEditedFields } from 'solari-crew-core';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-hire-meeting-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'APP_ORIGIN', 'APP_MASTER_KEY', 'SOLARI_BROWSER_BASE_URL', 'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'OPENROUTER_EMBEDDING_MODEL', 'OPENROUTER_TRANSCRIPTION_MODEL', 'OPENROUTER_EVALUATOR_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys) delete process.env[key];
 process.env.NODE_ENV = 'test';
@@ -197,7 +197,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(missingMediaKey.statusCode, 503);
 
   const priorMediaFetch = globalThis.fetch;
-  process.env.OPENAI_API_KEY = 'offline-media-test-key';
+  process.env.OPENROUTER_API_KEY = 'offline-media-test-key';
   globalThis.fetch = async (input, options = {}) => {
     const endpoint = String(input);
     if (endpoint.endsWith('/chat/completions')) {
@@ -207,7 +207,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
       return { ok: true, status: 200, json: async () => ({ model: 'gpt-4o-mini', usage: { prompt_tokens: 12, completion_tokens: 18, total_tokens: 30 }, choices: [{ message: { content: JSON.stringify({ description: 'A blue chart shows quarterly revenue rising 18 percent.' }) } }] }) };
     }
     if (endpoint.endsWith('/audio/transcriptions')) {
-      assert.equal(options.body.get('model'), 'whisper-1');
+      assert.equal(options.body.get('model'), 'openai/whisper-1');
       assert.equal(options.body.get('file').name, 'refund-review.wav');
       return { ok: true, status: 200, json: async () => ({ text: 'Refunds above five hundred dollars require manager approval.' }) };
     }
@@ -229,7 +229,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
     assert.equal((await request('GET', '/api/memories', { cookie: ownerCookie })).json().some((item) => item.source === imageMemory.source), false);
   } finally {
     globalThis.fetch = priorMediaFetch;
-    delete process.env.OPENAI_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
   }
 
   const compilation = await request('POST', '/api/specs/compile', {
@@ -422,9 +422,9 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
 
   await runDb('UPDATE meetings SET status=?,meeting_worker_id=NULL,meeting_lease_expires_at=NULL,updated_at=? WHERE id=?', 'discussing', staleTimestamp, scheduled.json().id);
   const priorDiscussionFetch = globalThis.fetch;
-  const priorDiscussionKey = process.env.OPENAI_API_KEY;
+  const priorDiscussionKey = process.env.OPENROUTER_API_KEY;
   let discussionCall = 0;
-  process.env.OPENAI_API_KEY = 'offline-delegation-test-key';
+  process.env.OPENROUTER_API_KEY = 'offline-delegation-test-key';
   globalThis.fetch = async (input, options = {}) => {
     const endpoint = String(input);
     if (!endpoint.endsWith('/chat/completions')) throw new Error(`Unexpected delegation test request: ${endpoint}`);
@@ -438,8 +438,8 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   try { discussion = await request('POST', `/api/meetings/${scheduled.json().id}/discuss`, { cookie: ownerCookie, body: {} }); }
   finally {
     globalThis.fetch = priorDiscussionFetch;
-    if (priorDiscussionKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = priorDiscussionKey;
+    if (priorDiscussionKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorDiscussionKey;
   }
   assert.equal(discussion.statusCode, 200, discussion.body);
   assert.equal(discussion.json().generated, 2);
@@ -629,8 +629,8 @@ test('meeting orchestration persists assigned actions and queues follow-up work 
   const actionTitle = 'Document the manager approval checklist for refunds above $500.';
   const orchestrationEmployeeIds = [];
   const previousFetch = globalThis.fetch;
-  const previousApiKey = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'mock-openai-key-for-meeting-test';
+  const previousApiKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'mock-openrouter-key-for-meeting-test';
   globalThis.fetch = async (input, options = {}) => {
     const url = String(input);
     if (url.endsWith('/chat/completions')) {
@@ -657,8 +657,8 @@ test('meeting orchestration persists assigned actions and queues follow-up work 
     completed = await request('POST', `/api/meetings/${meeting.json().id}/run`, { cookie, body: {} });
   } finally {
     globalThis.fetch = previousFetch;
-    if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = previousApiKey;
+    if (previousApiKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previousApiKey;
   }
 
   assert.equal(completed.statusCode, 200, completed.body);
@@ -754,17 +754,17 @@ test('independent evaluator grades a live workflow from verified tool evidence w
   assert.equal(deployed.statusCode, 200, deployed.body);
 
   const priorFetch = globalThis.fetch;
-  const priorOpenAiKey = process.env.OPENAI_API_KEY;
-  const priorOpenAiModel = process.env.OPENAI_MODEL;
-  const priorEvaluatorModel = process.env.OPENAI_EVALUATOR_MODEL;
+  const priorOpenAiKey = process.env.OPENROUTER_API_KEY;
+  const priorOpenAiModel = process.env.OPENROUTER_MODEL;
+  const priorEvaluatorModel = process.env.OPENROUTER_EVALUATOR_MODEL;
   const models = [];
-  process.env.OPENAI_API_KEY = 'mock-openai-key-for-evaluator-test';
-  process.env.OPENAI_MODEL = 'mock-planner-model';
-  process.env.OPENAI_EVALUATOR_MODEL = 'mock-independent-grader';
+  process.env.OPENROUTER_API_KEY = 'mock-openrouter-key-for-evaluator-test';
+  process.env.OPENROUTER_MODEL = 'mock-planner-model';
+  process.env.OPENROUTER_EVALUATOR_MODEL = 'mock-independent-grader';
   globalThis.fetch = async (input, options = {}) => {
     const url = String(input);
     if (url.endsWith('/embeddings')) return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
-    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
     const payload = JSON.parse(options.body);
     models.push(payload.model);
     if (payload.model === 'mock-planner-model') {
@@ -811,11 +811,11 @@ test('independent evaluator grades a live workflow from verified tool evidence w
     });
   } finally {
     globalThis.fetch = priorFetch;
-    if (priorOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = priorOpenAiKey;
-    if (priorOpenAiModel === undefined) delete process.env.OPENAI_MODEL;
-    else process.env.OPENAI_MODEL = priorOpenAiModel;
-    if (priorEvaluatorModel === undefined) delete process.env.OPENAI_EVALUATOR_MODEL;
-    else process.env.OPENAI_EVALUATOR_MODEL = priorEvaluatorModel;
+    if (priorOpenAiKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorOpenAiKey;
+    if (priorOpenAiModel === undefined) delete process.env.OPENROUTER_MODEL;
+    else process.env.OPENROUTER_MODEL = priorOpenAiModel;
+    if (priorEvaluatorModel === undefined) delete process.env.OPENROUTER_EVALUATOR_MODEL;
+    else process.env.OPENROUTER_EVALUATOR_MODEL = priorEvaluatorModel;
   }
 });

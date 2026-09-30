@@ -17,6 +17,7 @@ const migrationVersions = [
   'neon-signup-intents',
   'meeting-worker-leases',
   'structured-agent-delegation',
+  'openrouter-provider-migration',
 ];
 
 function initializeDatabase(filename) {
@@ -89,6 +90,32 @@ test('fresh startup records ordered migrations and reruns without changing histo
       'id', 'org_id', 'meeting_id', 'from_employee_id', 'to_employee_id', 'body', 'evidence_ids', 'kind', 'type', 'delegation_goal', 'delegation_status', 'workflow_id', 'created_at',
     ]));
     database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('legacy OpenAI keys are preserved but marked for replacement by an OpenRouter key', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-openrouter-migration-'));
+  const filename = join(directory, 'legacy-openai-key.sqlite');
+  try {
+    const initialized = initializeDatabase(filename);
+    assert.equal(initialized.status, 0, initialized.stderr);
+    const database = new DatabaseSync(filename);
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    database.prepare('INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)').run('org_key_migration', 'Key migration', timestamp);
+    database.prepare('INSERT INTO integrations(id,org_id,provider,display_name,secret_ciphertext,config,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run('int_old_openai', 'org_key_migration', 'openai', 'OpenAI', 'encrypted-secret-preserved', '{}', 'connected', timestamp, timestamp);
+    database.prepare('DELETE FROM schema_migrations WHERE version=10').run();
+    database.close();
+
+    const migrated = initializeDatabase(filename);
+    assert.equal(migrated.status, 0, migrated.stderr);
+    const upgraded = new DatabaseSync(filename);
+    assert.deepEqual({ ...upgraded.prepare('SELECT provider,display_name,secret_ciphertext,status FROM integrations WHERE org_id=?').get('org_key_migration') }, {
+      provider: 'openrouter', display_name: 'OpenRouter', secret_ciphertext: 'encrypted-secret-preserved', status: 'reconnect',
+    });
+    upgraded.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

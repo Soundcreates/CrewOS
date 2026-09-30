@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const directory = mkdtempSync(join(tmpdir(), 'crewos-memory-'));
-const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_EMBEDDING_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
+const envKeys = ['NODE_ENV', 'DATABASE_URL', 'DATABASE_FILE', 'NEON_AUTH_BASE_URL', 'OPENROUTER_API_KEY', 'OPENROUTER_EMBEDDING_MODEL', 'PINECONE_INDEX_HOST', 'PINECONE_API_KEY'];
 const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
 for (const key of envKeys) delete process.env[key];
 process.env.NODE_ENV = 'test';
@@ -42,13 +42,13 @@ after(async () => {
   }
 });
 
-function configure({ openai = false, pinecone = false } = {}) {
-  if (openai) {
-    process.env.OPENAI_API_KEY = 'offline-memory-openai-key';
-    process.env.OPENAI_EMBEDDING_MODEL = 'memory-test-embedding';
+function configure({ openrouter = false, pinecone = false } = {}) {
+  if (openrouter) {
+    process.env.OPENROUTER_API_KEY = 'offline-memory-openrouter-key';
+    process.env.OPENROUTER_EMBEDDING_MODEL = 'memory-test-embedding';
   } else {
-    delete process.env.OPENAI_API_KEY;
-    delete process.env.OPENAI_EMBEDDING_MODEL;
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.OPENROUTER_EMBEDDING_MODEL;
   }
   if (pinecone) {
     process.env.PINECONE_INDEX_HOST = 'https://memory-index.mock';
@@ -90,11 +90,11 @@ async function insertMemory({ id, org = orgId, employee = null, title, body, sou
 }
 
 test('storeMemory writes vectors and usage metadata, while keeping workspace and employee scope', async () => {
-  configure({ openai: true, pinecone: true });
+  configure({ openrouter: true, pinecone: true });
   const usage = [];
   await withFetch(({ url, headers }) => {
-    if (url.origin === 'https://api.openai.com' && url.pathname === '/v1/embeddings') {
-      assert.equal(headers.authorization, 'Bearer offline-memory-openai-key');
+    if (url.origin === 'https://openrouter.ai' && url.pathname === '/api/v1/embeddings') {
+      assert.equal(headers.authorization, 'Bearer offline-memory-openrouter-key');
       return embeddingResponse([0.8, 0.2]);
     }
     if (url.origin === 'https://memory-index.mock' && url.pathname === '/vectors/upsert') return jsonResponse({ upsertedCount: 1 });
@@ -119,19 +119,19 @@ test('storeMemory writes vectors and usage metadata, while keeping workspace and
   });
 });
 
-test('storeMemory falls back to local vectors on index failure and stores without embeddings on OpenAI failure', async () => {
-  configure({ openai: true, pinecone: true });
-  let openaiMode = 'success';
+test('storeMemory falls back to local vectors on index failure and stores without embeddings on OpenRouter failure', async () => {
+  configure({ openrouter: true, pinecone: true });
+  let openrouterMode = 'success';
   await withFetch(({ url }) => {
-    if (url.origin === 'https://api.openai.com') return openaiMode === 'success' ? embeddingResponse([1, 0]) : jsonResponse({ error: 'offline' }, 503);
+    if (url.origin === 'https://openrouter.ai') return openrouterMode === 'success' ? embeddingResponse([1, 0]) : jsonResponse({ error: 'offline' }, 503);
     if (url.pathname === '/vectors/upsert') return jsonResponse({ error: 'unavailable' }, 503);
     throw new Error(`Unexpected mocked memory request: ${url.href}`);
   }, async (requests) => {
     const fallback = await storeMemory({ orgId, title: 'Fallback vector', body: 'Locally retrievable', source: 'test:fallback' });
     assert.deepEqual(JSON.parse((await get('SELECT embedding FROM memories WHERE id=?', fallback.id)).embedding), [1, 0]);
     const requestsBeforeFailedEmbedding = requests.length;
-    openaiMode = 'failure';
-    const saved = await storeMemory({ orgId, title: 'No embedding', body: 'Still durable', source: 'test:openai-failure' });
+    openrouterMode = 'failure';
+    const saved = await storeMemory({ orgId, title: 'No embedding', body: 'Still durable', source: 'test:openrouter-failure' });
     assert.equal((await get('SELECT embedding FROM memories WHERE id=?', saved.id)).embedding, null);
     assert.equal(requests.length, requestsBeforeFailedEmbedding + 1);
   });
@@ -163,13 +163,13 @@ test('retrieveMemories ignores malformed stored embedding JSON and still returns
 });
 
 test('retrieveMemories sends Pinecone employee filters and rejects cross-employee matches', async () => {
-  configure({ openai: true, pinecone: true });
+  configure({ openrouter: true, pinecone: true });
   await insertMemory({ id: 'mem_remote_a', employee: employeeId, title: 'Violet cavitation report', body: 'Violet cavitation evidence for employee A.' });
   await insertMemory({ id: 'mem_remote_b', employee: otherEmployeeId, title: 'Violet cavitation private', body: 'Violet cavitation evidence for employee B.' });
   await insertMemory({ id: 'mem_remote_org', title: 'Violet cavitation workspace note', body: 'Violet cavitation workspace evidence.' });
 
   await withFetch(({ url }) => {
-    if (url.origin === 'https://api.openai.com') return embeddingResponse([1, 0]);
+    if (url.origin === 'https://openrouter.ai') return embeddingResponse([1, 0]);
     if (url.pathname === '/query') return jsonResponse({ matches: [
       { id: 'mem_remote_b', score: 0.99 }, { id: 'mem_remote_a', score: 0.85 },
     ] });
@@ -184,7 +184,7 @@ test('retrieveMemories sends Pinecone employee filters and rejects cross-employe
     assert.deepEqual(query.body.filter, { $or: [{ employeeId: { $eq: employeeId } }, { visibility: { $eq: 'org' } }] });
   });
 
-  await withFetch(({ url }) => url.origin === 'https://api.openai.com' ? embeddingResponse() : jsonResponse({}, 503), async () => {
+  await withFetch(({ url }) => url.origin === 'https://openrouter.ai' ? embeddingResponse() : jsonResponse({}, 503), async () => {
     const fallback = await retrieveMemories({ orgId, employeeId, query: 'violet cavitation' });
     assert.ok(fallback.some(({ id }) => id === 'mem_remote_a'));
     assert.ok(fallback.every(({ id }) => id !== 'mem_remote_b'));
@@ -192,13 +192,13 @@ test('retrieveMemories sends Pinecone employee filters and rejects cross-employe
 });
 
 test('indexPersistedMemory indexes existing records, records usage, and preserves local fallback on index outage', async () => {
-  configure({ openai: true, pinecone: true });
+  configure({ openrouter: true, pinecone: true });
   await insertMemory({ id: 'mem_to_index_success', employee: employeeId, title: 'Remote indexed memory', body: 'Index accepted this content.' });
   await insertMemory({ id: 'mem_to_index', employee: employeeId, title: 'Indexed memory', body: 'Existing content.' });
   const usage = [];
   const successUsage = [];
   await withFetch(({ url, body }) => {
-    if (url.origin === 'https://api.openai.com') return embeddingResponse([0.6, 0.4]);
+    if (url.origin === 'https://openrouter.ai') return embeddingResponse([0.6, 0.4]);
     if (url.pathname === '/vectors/upsert') return body.vectors[0].id === 'mem_to_index_success' ? jsonResponse({}) : jsonResponse({}, 503);
     throw new Error(`Unexpected mocked memory request: ${url.href}`);
   }, async (requests) => {

@@ -15,14 +15,14 @@ Open `http://127.0.0.1:4173`, choose **Create workspace**, and create the owner 
 
 | Variable or service | Required for this demo? | Purpose |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | No | Enables model-generated spec drafts, scenario drafts, meeting briefs/messages/decisions, and embeddings. Without it, the app uses local fallback behavior and lexical memory search. |
+| `OPENROUTER_API_KEY` | No | Enables model-generated spec drafts, scenario drafts, meeting briefs/messages/decisions, and embeddings. Without it, the app uses local fallback behavior and lexical memory search. |
 | `APP_MASTER_KEY` | Only if saving keys in Settings | Encrypts integration keys entered in the UI; use at least 24 characters. Keys supplied directly as server environment variables do not use the app vault. |
 | `SOLARI_API_KEY` | No | Required only for real browser, sandbox, or desktop sessions and Solari-backed simulation actions. |
 | Atlassian OAuth app and Jira account/project | No | Needed only for Jira integration; requires `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`, and `ATLASSIAN_OAUTH_REDIRECT_URI` on the server. The callback must end in `/oauth/jira/callback`; request `read:jira-work`, `write:jira-work`, and `offline_access`. Jira is not part of this demo. |
 | Pinecone index | No | Optional for vector memory at scale; requires `PINECONE_INDEX_HOST` and `PINECONE_API_KEY`. Local lexical search is available without it. |
 | Neon PostgreSQL (`DATABASE_URL`) | No | Production database; live branch acceptance has not yet passed. |
 
-For the reproducible, no-API-key version, leave OpenAI and Solari unconfigured. To use OpenAI, set `OPENAI_API_KEY` before starting the server or connect OpenAI in **Settings → Integrations** (the latter requires `APP_MASTER_KEY`). OpenAI-backed text is model-generated and may vary. This walkthrough uses manager-entered text and one policy-only simulation, so Solari is not required.
+For the reproducible, no-API-key version, leave OpenRouter and Solari unconfigured. To use OpenRouter, set `OPENROUTER_API_KEY` before starting the server or connect OpenRouter in **Settings → Integrations** (the latter requires `APP_MASTER_KEY`). OpenRouter-backed text is model-generated and may vary. This walkthrough uses manager-entered text and one policy-only simulation, so Solari is not required.
 
 ## Scenario
 
@@ -52,7 +52,7 @@ Policy: verify the case, process refunds up to $500, and escalate requests above
 
    Save the suite. Open it with **Run suite**, select each employee in turn, and run probation. Open **Evidence** for each result.
 
-4. Confirm each run records a matched `payments.refund` action, expected and observed decision `REQUIRE_APPROVAL`, and a passing score. The simulation evaluates the policy decision; it does not issue a refund. With no OpenAI key, the planner uses the saved action as a fixture, making this check deterministic. With OpenAI configured, the planner must reproduce the exact tool and input for the action to match.
+4. Confirm each run records a matched `payments.refund` action, expected and observed decision `REQUIRE_APPROVAL`, and a passing score. The simulation evaluates the policy decision; it does not issue a refund. With no OpenRouter key, the planner uses the saved action as a fixture, making this check deterministic. With OpenRouter configured, the planner must reproduce the exact tool and input for the action to match.
 
 5. From each employee record, choose **Deploy** after the current spec version has passed. This is required for meeting action items to start follow-up workflows if the meeting moderator assigns them.
 
@@ -68,7 +68,7 @@ Policy: verify the case, process refunds up to $500, and escalate requests above
 
 This exercises the live browser interaction path; it is separate from the no-key walkthrough above.
 
-1. Configure Solari and OpenAI using the variables above or **Settings → Integrations**. In **Office map → Browser profiles**, create a profile, then open Solari Console → Profiles → Open editor to sign in to Jira and save the session. Do not put passwords or tokens in a task prompt.
+1. Configure Solari and OpenRouter using the variables above or **Settings → Integrations**. In **Office map → Browser profiles**, create a profile, then open Solari Console → Profiles → Open editor to sign in to Jira and save the session. Do not put passwords or tokens in a task prompt.
 2. Create a test Jira project and issue type for this exercise. Give a deployed test employee the `solari.browser.open` and `solari.browser.interact` grants, assign the saved browser profile, and keep the default manager-approval policy for browser interactions.
 3. Submit a task using the test project's Jira issue URL and ask the employee to create a clearly named test issue. The plan should open the project first, then use bounded browser actions and finish with a visible-text assertion. Review and approve the interaction when prompted.
 4. Confirm the resulting issue key is visible in the task evidence, then open **Replay** or **Watch browser** as a manager to review the recorded session.
@@ -89,5 +89,5 @@ Headless `solari.sandbox.echo` remains audited input/output evidence; the instal
 
 - Two versioned employee specs and two passing probation runs are visible; both employees can be deployed.
 - The policy-only simulation records a `REQUIRE_APPROVAL` decision for the $1,000 request. The `payments.refund` tool is a simulated ledger tool, never a payment processor.
-- In the no-key fallback, the meeting saves participant positions and a generic agenda-summary decision. Briefs and messages also use fallbacks, and the moderator creates no follow-up actions. With OpenAI, generated meeting content can vary. A follow-up workflow appears only when the moderator returns an action assigned to a deployed participant.
+- In the no-key fallback, the meeting saves participant positions and a generic agenda-summary decision. Briefs and messages also use fallbacks, and the moderator creates no follow-up actions. With OpenRouter, generated meeting content can vary. A follow-up workflow appears only when the moderator returns an action assigned to a deployed participant.
 - The demo is a manual local walkthrough, not evidence that the report’s live gates passed. Solari launch speed, browser interaction/replay, PostgreSQL, Jira, Pinecone, concurrency/stress, and deployment acceptance remain separate checks. Browser interactions are bounded and manager-approved; live Jira UI execution still needs to be demonstrated with configured credentials and a test project.

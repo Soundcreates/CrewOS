@@ -12,7 +12,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 - [x] Move employee directory reads and per-employee task outcome aggregation into a compiled TypeScript route module; existing no-listener coverage verifies org scoping and success-rate values.
 - [x] Move workspace overview aggregation and recent activity reads into a compiled TypeScript route module; the end-to-end request-handler check covers aggregate task outcomes.
 - [x] Move Neon auth/session and secure-cookie helpers into compiled TypeScript while preserving the existing module imports; Neon URL/session and cookie tests pass through the compatibility shims.
-- [x] Move OpenAI planning, embedding, image-description, and transcription adapters into compiled TypeScript with typed response boundaries and a mocked-provider regression.
+- [x] Move OpenRouter planning, embedding, image-description, and transcription adapters into compiled TypeScript with typed response boundaries and a mocked-provider regression.
 - [x] Move Jira OAuth and Jira Cloud API adapters into compiled TypeScript behind the existing module path; mocked OAuth coverage checks callback scopes, token exchange, and granted-site filtering.
 - [x] Move the trusted MCP postcondition verifier loader into compiled TypeScript; existing checks cover named/default exports, invalid modules, and disabled configuration.
 - [x] Move Solari browser-session validation and public-host DNS checks into compiled TypeScript; existing checks cover endpoint identity, unsafe destinations, and private IP ranges.
@@ -35,7 +35,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 ## Remaining acceptance gates
 
 - [ ] Neon: live PostgreSQL migrations, auth/session/invitation flow, and tenant isolation.
-- [ ] Solari/Jira/OpenAI/Pinecone: live browser and desktop actions, snapshot/pause/resume behavior, <2s launch/replay, source/retrieval quality, and provider usage/grade checks. Solari-side egress pinning or a proxy is still needed because the provider resolves navigation DNS after the app's preflight. Sandbox command actions still lack replayable recording evidence.
+- [ ] Solari/Jira/OpenRouter/Pinecone: live browser and desktop actions, snapshot/pause/resume behavior, <2s launch/replay, source/retrieval quality, and provider usage/grade checks. Solari-side egress pinning or a proxy is still needed because the provider resolves navigation DNS after the app's preflight. Sandbox command actions still lack replayable recording evidence.
 - [ ] External MCP: configure a trusted operator verifier module and validate postconditions against a live HTTPS server; outbound dispatch intentionally stays blocked until then.
 - [ ] Runtime: multi-process concurrency/recovery stress, browser interaction review, hire-to-meeting demo, and production deployment.
 
@@ -71,7 +71,7 @@ Source: `deep-research-report (3).md`. Keep the full nine-phase scope active unt
 
 ## Report technology alignment
 
-- [~] LLM-independent EmployeeSpec, policy evaluation, simulation, meeting, memory-helper, tool-validation, and workflow-progress modules are in the standalone `solari-crew-core` npm workspace under `lib/`; frontend and backend import that package by name. The dashboard overview/employee directory, policy API data operations, Solari usage session aggregation, Neon auth/cookie helpers, OpenAI and Jira adapters, MCP verifier loader, Solari browser-session and DNS guards, SQL dialect translator, encrypted integration-secret storage, CLI SDK client, memory engine, and policy engine are also compiled TypeScript modules under `backend/src/`; the main API dispatcher, database persistence/migration layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript ESM.
+- [~] LLM-independent EmployeeSpec, policy evaluation, simulation, meeting, memory-helper, tool-validation, and workflow-progress modules are in the standalone `solari-crew-core` npm workspace under `lib/`; frontend and backend import that package by name. The dashboard overview/employee directory, policy API data operations, Solari usage session aggregation, Neon auth/cookie helpers, OpenRouter and Jira adapters, MCP verifier loader, Solari browser-session and DNS guards, SQL dialect translator, encrypted integration-secret storage, CLI SDK client, memory engine, and policy engine are also compiled TypeScript modules under `backend/src/`; the main API dispatcher, database persistence/migration layer, Solari SDK execution adapter, and MCP transport/discovery adapter remain JavaScript ESM.
 - [~] PostgreSQL support exists and is now required for production; SQLite remains the local-development default. The report's structured-data path is PostgreSQL; live schema, tenancy, and concurrency acceptance remain open.
 - [~] The leased database queue supplies durable workflow behavior in place of Temporal, as allowed by the plan's “Temporal or similar” wording; browser session reattachment is implemented but live restart/concurrency acceptance remains open.
 - [~] Dashboard uses React in a standard Vite workspace under `frontend/`; production build passes, while browser interaction acceptance remains to be verified.
