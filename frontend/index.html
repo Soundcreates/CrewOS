@@ -11,7 +11,11 @@
   </head>
   <body>
     <div id="app" aria-live="polite">
-      <div class="boot-mark">C<span>•</span></div>
+      <main class="boot-screen" role="status">
+        <div class="boot-mark" aria-hidden="true">C<span>•</span></div>
+        <p>Starting your workspace…</p>
+        <div class="boot-progress" aria-hidden="true"></div>
+      </main>
     </div>
   </body>
 </html>

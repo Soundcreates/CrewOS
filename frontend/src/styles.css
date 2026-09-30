@@ -31,8 +31,18 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 button, a, input, select, textarea, [tabindex] { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid rgba(78, 95, 232, .75); outline-offset: 3px; }
 a { color: inherit; }
-.boot-mark { display: grid; place-items: center; width: 48px; height: 48px; margin: 22vh auto; border-radius: 15px; background: var(--green-dark); color: white; font: 700 22px var(--serif); }
+.boot-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 17px; padding: 24px; background: var(--paper); }
+.boot-screen p { margin: 0; color: var(--muted); font-size: 13px; }
+.boot-mark { display: grid; place-items: center; width: 48px; height: 48px; margin: 0; border-radius: 15px; background: var(--green-dark); color: white; font: 700 22px var(--serif); box-shadow: 0 8px 20px rgba(21,29,50,.16); animation: boot-breathe 1.8s ease-in-out infinite; }
 .boot-mark span { color: var(--orange); }
+.boot-progress { width: 112px; height: 3px; overflow: hidden; border-radius: 99px; background: var(--line); }
+.boot-progress::after { display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--green); content: ""; animation: boot-progress 1.4s ease-in-out infinite; }
+.boot-failure { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--paper); }
+.boot-failure-card { width: min(100%, 460px); padding: 44px; border: 1px solid var(--line); border-radius: 22px; background: var(--white); box-shadow: var(--shadow); text-align: center; }
+.boot-failure-card .boot-mark { margin: 0 auto 25px; }
+.boot-failure-card .eyebrow { justify-content: center; }
+.boot-failure-card h1 { margin: 8px 0 12px; font: 500 30px var(--serif); letter-spacing: -.04em; }
+.boot-failure-card p { margin: 0 0 24px; color: var(--muted); font-size: 13px; line-height: 1.65; }
 
 .auth-shell { min-height: 100vh; display: grid; grid-template-columns: minmax(320px, .94fr) 1.06fr; background: var(--paper); }
 .auth-story { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-height: 100vh; padding: 44px clamp(28px, 6vw, 84px); overflow: hidden; background: var(--green-dark); color: #f5f7ee; }
@@ -313,6 +323,8 @@ a { color: inherit; }
 .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
 @keyframes load { to { background-position: -180% 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }
+@keyframes boot-breathe { 50% { transform: translateY(-2px); } }
+@keyframes boot-progress { from { transform: translateX(-115%); } to { transform: translateX(330%); } }
 @keyframes office-pulse { 70% { inset: -11px; opacity: 0; } 100% { inset: -11px; opacity: 0; } }
 @keyframes office-walk { to { translate: 0 -2px; } }
 @keyframes office-meeting { 50% { translate: 0 -1px; } }
@@ -346,6 +358,7 @@ a { color: inherit; }
   .office-map { height: 320px; }
 }
 @media (max-width: 560px) {
+  .boot-failure-card { padding: 34px 24px; }
   .page-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .page-heading h1 { font-size: 34px; }
   .heading-actions { width: 100%; }

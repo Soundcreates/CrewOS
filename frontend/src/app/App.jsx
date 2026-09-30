@@ -13,7 +13,7 @@ import { OfficePage } from '../pages/OfficePages.jsx';
 import { ReportsPage, SettingsPage } from '../pages/AdminPages.jsx';
 
 export function App() {
-  const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState('');
+  const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [bootstrapAttempt, setBootstrapAttempt] = useState(0), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState('');
   const officeLayout = useRef(null);
   const [revision, setRevision] = useState(0), socket = useRef(null), timer = useRef(null), reconnectTimer = useRef(null), toastTimeout = useRef(null), invite = useMemo(() => new URLSearchParams(location.search).get('invite'), []);
   const notify = useCallback((message, isError = false) => { setToast({ message, error: isError }); clearTimeout(toastTimeout.current); toastTimeout.current = setTimeout(() => setToast(null), 3200); }, []);
@@ -22,7 +22,34 @@ export function App() {
   const updateSession = useCallback(async () => { const current = await api('/api/auth/me'); setSession(current); return current; }, []);
 
   useEffect(() => { const handler = () => setRoute(routeNow()); window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []);
-  useEffect(() => { let active = true; Promise.allSettled([api('/api/config'), updateSession()]).then(([config, current]) => { if (!active) return; if (config.status === 'fulfilled') setAuthProvider(config.value.authProvider || 'local'); else setError(config.reason.message); if (current.status === 'rejected') setError(current.reason.message); }).finally(() => { if (active) setSessionLoading(false); }); return () => { active = false; }; }, [updateSession]);
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      if (!active) return;
+      active = false;
+      controller.abort();
+      setError('The backend did not respond within 12 seconds. Check that Docker Compose is healthy on port 4173, then retry.');
+      setSessionLoading(false);
+    }, 12000);
+    Promise.all([
+      api('/api/config', { signal: controller.signal }),
+      api('/api/auth/me', { signal: controller.signal }),
+    ]).then(([config, current]) => {
+      if (!active) return;
+      setAuthProvider(config.authProvider || 'local');
+      setSession(current);
+    }).catch((reason) => {
+      if (active) {
+        controller.abort();
+        setError(reason?.message || 'Could not connect to the backend.');
+      }
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (active) setSessionLoading(false);
+    });
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+  }, [bootstrapAttempt]);
   useEffect(() => { if (!session?.user) return; let active = true; setLoading(true); setError(''); loadRouteData(route, session).then((value) => { if (active) { setData(value); setLoading(false); } }).catch((err) => { if (active) { setError(err.message); setData(null); setLoading(false); } }); return () => { active = false; }; }, [route, session?.organization?.id, session?.organization?.role, revision]);
   useEffect(() => { if (!session?.user) { socket.current?.close(); socket.current = null; return; } let active = true; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; const connect = () => { if (!active) return; setLiveState('Connecting…'); const ws = new WebSocket(protocol + '//' + location.host + '/api/live'); socket.current = ws; ws.addEventListener('open', () => { if (active) { setLiveState('Live · changes sync'); refresh(); } }); ws.addEventListener('message', () => { clearTimeout(timer.current); timer.current = setTimeout(refresh, 500); }); ws.addEventListener('close', () => { if (active) { setLiveState('Reconnecting…'); reconnectTimer.current = setTimeout(connect, 1800); } }); }; connect(); return () => { active = false; clearTimeout(timer.current); clearTimeout(reconnectTimer.current); socket.current?.close(); socket.current = null; }; }, [session?.user?.id, refresh]);
   useEffect(() => { const tick = () => setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); tick(); const id = setInterval(tick, 30000); return () => clearInterval(id); }, []);
@@ -132,6 +159,7 @@ export function App() {
 
   async function changeOrganization(organizationId) { try { await api('/api/org/switch', { method: 'POST', body: JSON.stringify({ organizationId }) }); await updateSession(); notify('Workspace switched.'); } catch (error) { notify(error.message, true); } }
   async function logout() { if (authProvider === 'neon') await neonAuth('sign-out').catch(() => {}); await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); socket.current?.close(); setSession(null); setData(null); }
+  function retryStartup() { setError(''); setSessionLoading(true); setBootstrapAttempt((attempt) => attempt + 1); }
 
   let page = null;
   if (data) {
@@ -148,8 +176,8 @@ export function App() {
     else if (route === 'reports') page = <ReportsPage data={data} session={session} actions={act}/>;
     else if (route === 'settings') page = <SettingsPage data={data} session={session} actions={act} notify={notify} refresh={refresh} updateSession={updateSession}/>;
   }
-  if (sessionLoading) return <div className="boot-mark">C<span>•</span></div>;
-  if (error && !session) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
+  if (sessionLoading) return <main className="boot-screen" role="status" aria-live="polite"><div className="boot-mark" aria-hidden="true">C<span>•</span></div><p>Connecting to your workspace…</p><div className="boot-progress" aria-hidden="true"/></main>;
+  if (error && !session) return <main className="boot-failure"><section className="boot-failure-card" role="alert"><div className="boot-mark" aria-hidden="true">C<span>•</span></div><div className="eyebrow">CONNECTION ISSUE</div><h1>Couldn’t reach CrewOS</h1><p>{error}</p><Button kind="btn-primary" onClick={retryStartup}>Retry connection</Button></section></main>;
   if (!session?.user || invite) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
   return <><AppShell session={session} route={route} go={go} actions={act} clock={clock} refresh={refresh} onOrgChange={changeOrganization} onLogout={logout} liveState={liveState}>{loading ? <div className="loading-line"/> : error ? <div className="panel"><Empty icon="!" title="Could not load this view">{error} <Button onClick={() => { setError(''); refresh(); }}>Try again</Button></Empty></div> : page}</AppShell><Dialog dialog={dialog} session={session} onClose={() => setDialog(null)} onSubmit={submitDialog} busy={dialogBusy}/><Toast toast={toast}/></>;
 }
