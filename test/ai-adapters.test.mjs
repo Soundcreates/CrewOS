@@ -5,10 +5,12 @@ import { describeImage, embed, llmJson, transcribeAudio } from '../backend/lib/a
 test('OpenRouter adapters parse planner, embedding, image, and audio responses', async () => {
   const originalFetch = globalThis.fetch;
   const previousEmbeddingModel = process.env.OPENROUTER_EMBEDDING_MODEL;
+  const previousEmbeddingDimensions = process.env.OPENROUTER_EMBEDDING_DIMENSIONS;
   const previousOpenRouterModel = process.env.OPENROUTER_MODEL;
   const previousTranscriptionModel = process.env.OPENROUTER_TRANSCRIPTION_MODEL;
   const usage = [];
   process.env.OPENROUTER_EMBEDDING_MODEL = 'embedding-test';
+  process.env.OPENROUTER_EMBEDDING_DIMENSIONS = '1024';
   process.env.OPENROUTER_MODEL = 'openai/image-test';
   process.env.OPENROUTER_TRANSCRIPTION_MODEL = 'openai/whisper-test';
   globalThis.fetch = async (input, options = {}) => {
@@ -17,6 +19,7 @@ test('OpenRouter adapters parse planner, embedding, image, and audio responses',
     assert.equal(options.headers.authorization, 'Bearer test-key');
     if (endpoint.endsWith('/chat/completions')) {
       const request = JSON.parse(options.body);
+      assert.equal(request.max_tokens, 4096, 'chat completions must cap max_tokens so a constrained account cannot be rejected with a 402');
       const description = request.messages[0].content.startsWith('Describe');
       if (description) assert.equal(request.model, 'openai/image-test');
       if (description) {
@@ -27,7 +30,9 @@ test('OpenRouter adapters parse planner, embedding, image, and audio responses',
       return new Response(JSON.stringify({ model: request.model, usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 }, choices: [{ message: { content } }] }));
     }
     if (endpoint.endsWith('/embeddings')) {
-      assert.equal(JSON.parse(options.body).model, 'embedding-test');
+      const request = JSON.parse(options.body);
+      assert.equal(request.model, 'embedding-test');
+      assert.equal(request.dimensions, 1024);
       return new Response(JSON.stringify({ model: 'embedding-test', usage: { prompt_tokens: 3, total_tokens: 3 }, data: [{ embedding: [0.1, 0.2] }] }));
     }
     if (endpoint.endsWith('/audio/transcriptions')) {
@@ -50,6 +55,8 @@ test('OpenRouter adapters parse planner, embedding, image, and audio responses',
     globalThis.fetch = originalFetch;
     if (previousEmbeddingModel === undefined) delete process.env.OPENROUTER_EMBEDDING_MODEL;
     else process.env.OPENROUTER_EMBEDDING_MODEL = previousEmbeddingModel;
+    if (previousEmbeddingDimensions === undefined) delete process.env.OPENROUTER_EMBEDDING_DIMENSIONS;
+    else process.env.OPENROUTER_EMBEDDING_DIMENSIONS = previousEmbeddingDimensions;
     if (previousOpenRouterModel === undefined) delete process.env.OPENROUTER_MODEL;
     else process.env.OPENROUTER_MODEL = previousOpenRouterModel;
     if (previousTranscriptionModel === undefined) delete process.env.OPENROUTER_TRANSCRIPTION_MODEL;
