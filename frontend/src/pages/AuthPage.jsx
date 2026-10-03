@@ -31,7 +31,7 @@ export function AuthView({ invite, signedIn, authProvider, onComplete, notify })
         const current = await neonAuth('get-session', { method: 'GET' });
         if (!current?.user?.emailVerified) {
           setWorking(false);
-          setAwaitingOtp({ email });
+          setAwaitingOtp({ email, password: values.password });
           notify('Enter the verification code we emailed you.');
           return;
         }
@@ -51,6 +51,9 @@ export function AuthView({ invite, signedIn, authProvider, onComplete, notify })
     const otp = String(formObject(event.currentTarget).otp || '').trim();
     try {
       await neonAuth('email-otp/verify-email', { body: { email: awaitingOtp.email, otp } });
+      await neonAuth('sign-in/email', { body: { email: awaitingOtp.email, password: awaitingOtp.password } });
+      const current = await neonAuth('get-session', { method: 'GET' });
+      if (!current?.user?.emailVerified) throw new Error('Email verified, but Neon Auth did not start a verified session. Sign in again.');
       await finishNeonFlow(awaitingOtp.email);
       setAwaitingOtp(null);
       if (invite) history.replaceState({}, '', '/');
