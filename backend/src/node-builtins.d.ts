@@ -32,8 +32,32 @@ declare module 'node:buffer' {
 
   export const Buffer: {
     concat(chunks: readonly Uint8Array[]): Buffer;
-    from(value: string, encoding?: string): Buffer;
+    from(value: string | Uint8Array, encoding?: string): Buffer;
   };
+}
+
+declare module 'node:http' {
+  import type { Buffer } from 'node:buffer';
+
+  export interface IncomingMessage extends AsyncIterable<Buffer> {
+    statusCode?: number;
+    headers: Record<string, string | string[] | undefined>;
+  }
+
+  export interface ClientRequest {
+    on(event: 'error', listener: (error: Error) => void): ClientRequest;
+    end(body?: string): void;
+  }
+}
+
+declare module 'node:https' {
+  import type { IncomingMessage, ClientRequest } from 'node:http';
+
+  export function request(
+    url: URL,
+    options: Record<string, unknown>,
+    callback: (response: IncomingMessage) => void,
+  ): ClientRequest;
 }
 
 declare module 'node:crypto' {
