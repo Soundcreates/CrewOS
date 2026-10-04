@@ -426,6 +426,20 @@ const migrations = [
         SELECT 1 FROM integrations current WHERE current.org_id=integrations.org_id AND current.provider='openrouter'
       )`),
   },
+  {
+    version: 11,
+    name: 'remove-default-per-call-approvals',
+    sqlite: () => db.exec(`UPDATE policies SET active=0 WHERE effect='REQUIRE_APPROVAL' AND condition='{}' AND (
+      (name='Review desktop commands' AND tool='solari.desktop.exec') OR
+      (name='Review browser UI interactions' AND tool='solari.browser.interact') OR
+      (name='Review work item deletion' AND tool='jira.delete_issue')
+    )`),
+    postgres: (client) => client.query(`UPDATE policies SET active=0 WHERE effect='REQUIRE_APPROVAL' AND condition='{}' AND (
+      (name='Review desktop commands' AND tool='solari.desktop.exec') OR
+      (name='Review browser UI interactions' AND tool='solari.browser.interact') OR
+      (name='Review work item deletion' AND tool='jira.delete_issue')
+    )`),
+  },
 ];
 
 function validateMigrationHistory(rows) {

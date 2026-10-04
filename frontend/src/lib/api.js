@@ -17,7 +17,20 @@ export async function neonAuth(path, { method = 'POST', body } = {}) {
   });
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   const error = data?.error;
-  if (!response.ok || error) throw new Error(data?.message || error?.message || (typeof error === 'string' ? error : '') || 'Neon Auth request failed.');
+  if (!response.ok || error) {
+    const code = data?.code || data?.errorCode || error?.code || error?.errorCode;
+    const message = data?.message || data?.error_description || error?.message || (typeof error === 'string' ? error : '');
+    const knownMessages = {
+      INVALID_EMAIL_OR_PASSWORD: 'Email or password is incorrect.',
+      EMAIL_NOT_VERIFIED: 'Verify this email address before signing in.',
+      INVALID_ORIGIN: 'Neon Auth rejected this app origin. Enable localhost access for the Neon Auth branch, or add this local origin to its trusted origins.',
+      ORIGIN_NOT_ALLOWED: 'Neon Auth rejected this app origin. Enable localhost access for the Neon Auth branch, or add this local origin to its trusted origins.',
+      EMAIL_ALREADY_EXISTS: 'An account with this email already exists. Switch to Sign in.',
+    };
+    const detail = (code && knownMessages[String(code).toUpperCase()]) || message || (code ? `Neon Auth rejected the request (${code}).` : `Neon Auth rejected the request (${response.status}).`);
+    const requestId = response.headers.get('x-request-id');
+    throw new Error(requestId ? `${detail} Reference: ${requestId}` : detail);
+  }
   return data?.data ?? data;
 }
 

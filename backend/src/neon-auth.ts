@@ -64,8 +64,28 @@ export function parseNeonAuthSession(value: unknown): NeonAuthSession | null {
   };
 }
 
-export function rewriteNeonAuthCookie(cookie: string): string {
-  return `${cookie.replace(/;\s*(?:domain|path)=[^;]*/ig, '')}; Path=/`;
+export function rewriteNeonAuthCookie(cookie: string, secure?: boolean): string {
+  const rewritten = cookie.replace(/;\s*(?:domain|path)=[^;]*/ig, '');
+  const localCookie = secure === false
+    ? rewritten
+      .replace(/^__Secure-/, '')
+      .replace(/;\s*secure(?=\s*(?:;|$))/ig, '')
+      .replace(/;\s*partitioned(?=\s*(?:;|$))/ig, '')
+      .replace(/;\s*samesite\s*=\s*none(?=\s*(?:;|$))/ig, '; SameSite=Lax')
+    : rewritten;
+  return `${localCookie}; Path=/`;
+}
+
+export function prepareNeonAuthCookieHeader(cookieHeader = '', secure?: boolean): string {
+  return cookieHeader.split(';').map((pair) => {
+    const cookie = pair.trim();
+    const separator = cookie.indexOf('=');
+    if (separator <= 0) return '';
+    const name = cookie.slice(0, separator);
+    if (!/^(?:__Secure-)?neon-auth\./.test(name)) return '';
+    if (secure !== false || name.startsWith('__Secure-')) return cookie;
+    return `__Secure-${name}${cookie.slice(separator)}`;
+  }).filter(Boolean).join('; ');
 }
 
 export function stripApplicationSessionCookie(cookieHeader = ''): string {

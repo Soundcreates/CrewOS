@@ -16,9 +16,6 @@ export async function seedPolicies(orgId: string): Promise<void> {
   if (existing) return;
   const defaults: Array<[string, string, PolicyEffect, PolicyCondition]> = [
     ['Never delete an account', 'account.delete', 'DENY', {}],
-    ['Review desktop commands', 'solari.desktop.exec', 'REQUIRE_APPROVAL', {}],
-    ['Review browser UI interactions', 'solari.browser.interact', 'REQUIRE_APPROVAL', {}],
-    ['Review work item deletion', 'jira.delete_issue', 'REQUIRE_APPROVAL', {}],
     ['Approve transfers over $500', 'payments.transfer', 'REQUIRE_APPROVAL', { amount: { gt: 500 } }],
     ['Escalate refunds over $500', 'payments.refund', 'REQUIRE_APPROVAL', { amount: { gt: 500 } }],
   ];

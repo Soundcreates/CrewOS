@@ -147,7 +147,7 @@ export async function createSolariEnvironment(orgId, userId, kind, label, apiKey
     const profile = (await profileForOrg(orgId, profileId, key));
     const client = await solariBrowser(key);
     try {
-      handle = await client.sessions.create({ stealth: true, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
+      handle = await client.sessions.create({ stealth: false, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
       launchMs = Date.now() - launchStartedAt;
       providerId = handle.id;
     } finally { await client.close(); }
@@ -261,7 +261,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
         let browser;
         const launchStartedAt = Date.now();
         try {
-          browser = await client.launch({ stealth: true, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
+          browser = await client.launch({ stealth: false, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
           const launchMs = Date.now() - launchStartedAt;
           const context = browser.contexts()[0];
           await routePublicRequests(context, { readOnly });
@@ -284,7 +284,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
     let launchMs;
     let output;
     try {
-      browser = await client.launch({ stealth: true, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
+      browser = await client.launch({ stealth: false, recording: true, ...(profile ? { profileId: profile.provider_id } : {}) });
       launchMs = Date.now() - launchStartedAt;
       const context = browser.contexts()[0];
       await routePublicRequests(context, { readOnly });
