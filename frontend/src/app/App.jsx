@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { provenanceForEditedFields } from 'solari-crew-core';
 import { confirmNavigation, routeNow } from '../config/navigation.js';
 import { api, loadRouteData, neonAuth } from '../lib/api.js';
@@ -25,23 +25,15 @@ const EmployeeEditor=loadPage(()=>import('../components/forms/EmployeeEditor.jsx
 const SetupPage=loadPage(()=>import('../pages/SetupPage.jsx'),'SetupPage');
 import {LiveViewer} from '../components/LiveViewer.jsx';
 import {OperationsTray} from '../components/OperationsTray.jsx';
-
-function initialTheme() {
-  try {
-    const saved = window.localStorage.getItem('crewos-theme');
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {}
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}
+import {useAppearance} from '../lib/appearance.jsx';
 
 export function App() {
-  const [theme, setTheme] = useState(initialTheme);
+  const {theme, toggleTheme} = useAppearance();
   const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [bootstrapAttempt, setBootstrapAttempt] = useState(0), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState(''), [taskToOpen, setTaskToOpen] = useState(() => new URLSearchParams(location.hash.split('?')[1]||location.search).get('task'));
   const officeLayout = useRef(null), lastHash = useRef(location.hash), loadedRoute=useRef(null);
   const [viewer,setViewer]=useState(null),[invite,setInvite]=useState(()=>new URLSearchParams(location.search).get('invite'));
   const [revision, setRevision] = useState(0), socket = useRef(null), timer = useRef(null), reconnectTimer = useRef(null), toastTimeout = useRef(null), routeRef = useRef(route);
   const notify = useCallback((message, isError = false) => { setToast({ message, error: isError }); clearTimeout(toastTimeout.current); if(!isError) toastTimeout.current = setTimeout(() => setToast(null), 4000); }, []);
-  const toggleTheme = useCallback(() => setTheme((current) => current === 'dark' ? 'light' : 'dark'), []);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const syncWorkflowSnapshot = useCallback((workflow) => setData((current) => {
     if (!current?.workflows || !workflow?.id) return current;
@@ -57,11 +49,6 @@ export function App() {
   const updateSession = useCallback(async () => { const current = await api('/api/auth/me'); setSession(current);setInvite(new URLSearchParams(location.search).get('invite'));return current; }, []);
 
   useEffect(() => { routeRef.current = route; }, [route]);
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    try { window.localStorage.setItem('crewos-theme', theme); } catch {}
-  }, [theme]);
   useEffect(() => { const handler = () => {const next=routeNow();if(next!==routeRef.current&&!confirmNavigation()){history.replaceState(null,'',location.pathname+location.search+lastHash.current);return;}lastHash.current=location.hash;setRoute(next);const task=new URLSearchParams(location.hash.split('?')[1]).get('task');if(task)setTaskToOpen(task);}; window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []);
   useEffect(() => {
     let active = true;

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Tabs as RadixTabs, Tooltip } from 'radix-ui';
+import {m,useReducedMotion} from 'motion/react';
 import { pretty } from '../lib/format.js';
 import { statusLabel } from '../lib/content.js';
 
@@ -28,7 +29,10 @@ export function Field({ label, name, value, onChange, type='text', options, rows
   return <div className={'field '+(full?'full':'')}><label htmlFor={id}>{label}{!required && <span className="optional">Optional</span>}</label><div className={type==='password'?'secret-input':''}>{options ? <select {...shared}>{options.map(option=>typeof option==='string'?<option key={option} value={option}>{pretty(option)}</option>:<option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}</select>: rows ? <textarea rows={rows} {...shared}/>:<input type={type==='password'&&visible?'text':type} {...shared}/ >}{type==='password' && <button type="button" className="secret-toggle" onClick={()=>setVisible(!visible)} aria-label={visible?'Hide password':'Show password'}>{visible?'Hide':'Show'}</button>}</div>{(error||hint) && <small id={id+'-help'} className={'field-hint '+(error?'field-error':'')} role={error?'alert':undefined}>{error||hint}</small>}</div>;
 }
 export function Brand() {return <a className="brand" href="#overview" aria-label="CrewOS overview"><span className="brand-mark" aria-hidden="true"><span/><span/><span/></span><span className="brand-name">CrewOS</span></a>;}
-export function Tabs({value,onChange,items,label='Views',children}) {return <RadixTabs.Root value={value} onValueChange={onChange}><RadixTabs.List className="tabs" aria-label={label}>{items.map(item=><RadixTabs.Trigger className="tab" key={item.value} value={item.value}>{item.label}{item.count!=null && <span className="tab-count">{item.count}</span>}</RadixTabs.Trigger>)}</RadixTabs.List><RadixTabs.Content className="tab-panel" value={value}>{children}</RadixTabs.Content></RadixTabs.Root>;}
+export function Tabs({value,onChange,items,label='Views',children}) {
+  const id=useId(),reduced=useReducedMotion();
+  return <RadixTabs.Root value={value} onValueChange={onChange}><RadixTabs.List className="tabs" aria-label={label}>{items.map(item=><RadixTabs.Trigger className="tab" key={item.value} value={item.value}>{item.label}{item.count!=null&&<span className="tab-count">{item.count}</span>}{value===item.value&&<m.span className="tab-indicator" layoutId={id} transition={reduced?{duration:0}:{type:'spring',bounce:0,duration:.25}}/>}</RadixTabs.Trigger>)}</RadixTabs.List><RadixTabs.Content className="tab-panel" value={value}>{children}</RadixTabs.Content></RadixTabs.Root>;
+}
 export function IconButton({label,icon,...props}) {return <Tooltip.Provider delayDuration={400}><Tooltip.Root><Tooltip.Trigger asChild><button type="button" className="icon-button" aria-label={label} {...props}><NavIcon name={icon}/></button></Tooltip.Trigger><Tooltip.Portal><Tooltip.Content className="tooltip" sideOffset={6}>{label}<Tooltip.Arrow/></Tooltip.Content></Tooltip.Portal></Tooltip.Root></Tooltip.Provider>;}
 export function Technical({children,title='Technical details'}) {return <details className="technical"><summary>{title}</summary>{children}</details>;}
 export function Json({value}) {return <pre className="code-block">{JSON.stringify(value,null,2)}</pre>;}
@@ -39,6 +43,10 @@ export function Toast({toast,onClose}) {return toast?<div className={'toast '+(t
 export function NavIcon({ name }) {
   const shared = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round', strokeWidth: 1.8 };
   const paths = {
+    plus: <path d="M12 5v14M5 12h14"/>,
+    search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></>,
+    list: <><path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r=".7"/><circle cx="4" cy="12" r=".7"/><circle cx="4" cy="18" r=".7"/></>,
+    file: <><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></>,
     moon: <path d="M20.6 15.4A8.5 8.5 0 0 1 8.6 3.4 8.5 8.5 0 1 0 20.6 15.4Z"/>,
     sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></>,
     menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,

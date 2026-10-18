@@ -1,3 +1,12 @@
+function applyAppearance() {
+  let theme;
+  try { theme=localStorage.getItem('crewos-theme'); } catch {}
+  if(theme!=='dark'&&theme!=='light')theme=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
+  document.documentElement.dataset.theme=theme;
+}
+applyAppearance();
+window.addEventListener('storage',event=>{if(event.key==='crewos-theme'||event.key===null)applyAppearance();});
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',applyAppearance);
 const status = document.querySelector('#status');
 document.querySelector('#reconnect')?.addEventListener('click',()=>location.reload());
 let rfb;

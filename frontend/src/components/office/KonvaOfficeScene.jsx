@@ -1,5 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Arc, Circle, Ellipse, Group, Layer, Line, Rect, Stage, Text } from 'react-konva';
+import { Arc, Circle, Ellipse, Group, Layer, Line, Path, Rect, Stage, Text } from 'react-konva';
+
+import {useAppearance} from '../../lib/appearance.jsx';
+import {emblemIndex,emblemPaths} from '../../lib/identity.js';
+
+const lightPalette={floor:'#f3f4f6',grid:'#e2e4e8',surface:'#fff',room:'#fbfcfd',header:'#eceff4',border:'#d6dbe4',accent:'#335cff',badge:'#edf1ff',text:'#17181b',muted:'#6d727c',furniture:'#c5cbd6',status:{working:'#335cff',waiting:'#ad7500',meeting:'#6475a0',walking:'#335cff',paused:'#8d929c',probation:'#ad7500',draft:'#8d929c',idle:'#19734a'}};
+const darkPalette={floor:'#111215',grid:'#292d35',surface:'#1a1c20',room:'#202329',header:'#2a2e36',border:'#3c424e',accent:'#8ba4ff',badge:'#272f4a',text:'#f3f4f6',muted:'#a1a6b1',furniture:'#515968',status:{working:'#8ba4ff',waiting:'#f2c66d',meeting:'#b1bfe1',walking:'#8ba4ff',paused:'#a1a6b1',probation:'#f2c66d',draft:'#a1a6b1',idle:'#8ad7ac'}};
+function useOfficePalette(){return useAppearance().theme==='dark'?darkPalette:lightPalette;}
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const statusColors = {
@@ -12,8 +19,6 @@ const statusColors = {
   draft: '#adadad',
   idle: '#838383',
 };
-const skinColors = ['#cdcdcd', '#b0b0b0', '#8b8b8b', '#d4d4d4', '#989898'];
-const hairColors = ['#323232', '#3f3f3f', '#525252', '#3d3d3d', '#484848'];
 const getActivity = (employee) => {
   const value = employee.activity || employee.state || 'idle';
   return value === 'active' ? 'idle' : value;
@@ -33,31 +38,28 @@ function positionFor(layout, kind, item) {
 }
 
 function FloorPlan({ width, height }) {
+  const p=useOfficePalette();
   const vertical = [], horizontal = [];
-  for (let x = 18; x < width; x += 28) vertical.push(<Line key={'v' + x} points={[x, 0, x, height]} stroke="#e1e1e1" strokeWidth={1} opacity={0.44}/>);
-  for (let y = 18; y < height; y += 28) horizontal.push(<Line key={'h' + y} points={[0, y, width, y]} stroke="#e1e1e1" strokeWidth={1} opacity={0.44}/>);
+  for (let x = 18; x < width; x += 28) vertical.push(<Line key={'v' + x} points={[x, 0, x, height]} stroke={p.grid} strokeWidth={1} opacity={0.44}/>);
+  for (let y = 18; y < height; y += 28) horizontal.push(<Line key={'h' + y} points={[0, y, width, y]} stroke={p.grid} strokeWidth={1} opacity={0.44}/>);
   return <Layer listening={false}>
-    <Rect width={width} height={height} fill="#eeeeee"/>
+    <Rect width={width} height={height} fill={p.floor}/>
     {vertical}{horizontal}
-    <Rect x={12} y={12} width={width - 24} height={height - 24} cornerRadius={15} stroke="#dbdbdb" strokeWidth={1.5} fill="rgba(255,255,255,.14)"/>
+    <Rect x={12} y={12} width={width - 24} height={height - 24} cornerRadius={15} stroke={p.border} strokeWidth={1.5} fill={p.floor}/>
     <Group x={25} y={22}>
-      <Rect width={117} height={22} cornerRadius={11} fill="#f9f9f9" stroke="#e3e3e3"/>
+      <Rect width={117} height={22} cornerRadius={11} fill={p.surface} stroke={p.border}/>
       <Circle x={12} y={11} radius={3} fill="#9d9d9d"/>
-      <Text x={22} y={5} text="TEAM FLOOR" fontSize={8} fontStyle="bold" letterSpacing={.65} fill="#717171"/>
+      <Text x={22} y={5} text="TEAM FLOOR" fontSize={8} fontStyle="bold" letterSpacing={.65} fill={p.muted}/>
     </Group>
   </Layer>;
 }
 
 function RoomShape({ room, index, position, width, height, manager, hovered, onHover, onClick, onDragEnd, onResize }) {
+  const p=useOfficePalette();
   const x = position.x * width, y = position.y * height;
   const w = position.w * width, h = position.h * height;
   const kind = roomKind(room);
-  const palettes = {
-    work: { fill: '#f8f8f8', edge: '#cdcdcd', accent: '#9e9e9e', floor: '#ececec' },
-    meeting: { fill: '#f6f6f6', edge: '#cbcbcb', accent: '#787878', floor: '#ededed' },
-    cafe: { fill: '#f6f6f6', edge: '#cdcdcd', accent: '#959595', floor: '#e8e8e8' },
-    quiet: { fill: '#f5f5f5', edge: '#cfcfcf', accent: '#929292', floor: '#ececec' },
-  }[kind];
+  const palettes={fill:p.room,edge:p.border,accent:kind==='meeting'?p.accent:p.furniture,floor:p.header};
   const size = 12;
   return <Group
     key={room.id || 'room-' + index}
@@ -72,11 +74,11 @@ function RoomShape({ room, index, position, width, height, manager, hovered, onH
     onMouseLeave={() => onHover(null)}
     onTouchStart={() => onHover('room:' + room.id)}
   >
-    <Rect width={w} height={h} cornerRadius={11} fill={palettes.fill} stroke={hovered ? '#787878' : palettes.edge} strokeWidth={hovered ? 2 : 1.3} shadowColor="#434343" shadowBlur={hovered ? 13 : 8} shadowOpacity={.12} shadowOffsetY={3}/>
+    <Rect width={w} height={h} cornerRadius={11} fill={palettes.fill} stroke={hovered ? p.accent : palettes.edge} strokeWidth={hovered ? 2 : 1.3} shadowColor="#434343" shadowBlur={hovered ? 13 : 8} shadowOpacity={.12} shadowOffsetY={3}/>
     <Rect x={1} y={1} width={w - 2} height={35} cornerRadius={[10, 10, 4, 4]} fill={palettes.floor}/>
     <Rect x={0} y={0} width={5} height={h} cornerRadius={[10, 0, 0, 10]} fill={palettes.accent} opacity={.82}/>
-    <Text x={13} y={8} width={Math.max(35, w - 65)} text={String(room.name || 'Room').toUpperCase()} fontSize={Math.min(11, Math.max(8, w / 23))} fontStyle="bold" letterSpacing={.5} fill="#353535" ellipsis/>
-    <Text x={13} y={23} width={Math.max(25, w - 26)} text={String(room.id || '').toUpperCase()} fontSize={8} fontFamily="IBM Plex Mono, monospace" fill="#8d8d8d" ellipsis/>
+    <Text x={13} y={8} width={Math.max(35, w - 65)} text={String(room.name || 'Room').toUpperCase()} fontSize={Math.min(11, Math.max(8, w / 23))} fontStyle="bold" letterSpacing={.5} fill={p.text} ellipsis/>
+    <Text x={13} y={23} width={Math.max(25, w - 26)} text={String(room.id || '').toUpperCase()} fontSize={8} fontFamily="IBM Plex Mono, monospace" fill={p.muted} ellipsis/>
     <Line points={[11, 39, w - 11, 39]} stroke={palettes.edge} strokeWidth={1} opacity={.62} listening={false}/>
     {Array.from({ length: Math.max(0, Math.floor((h - 44) / 32)) }, (_, row) => <Line key={'floor-' + row} points={[8, 52 + row * 32, w - 8, 52 + row * 32]} stroke={palettes.edge} strokeWidth={.6} opacity={.15} listening={false}/>)}
     {manager && <Group
@@ -92,7 +94,7 @@ function RoomShape({ room, index, position, width, height, manager, hovered, onH
         onResize(room, clamp((node.x() + size) / width, .08, 1 - position.x), clamp((node.y() + size) / height, .08, 1 - position.y));
       }}
     >
-      <Rect width={size * 2} height={size * 2} x={-size / 2} y={-size / 2} cornerRadius={5} fill="#787878" stroke="#fff" strokeWidth={1.5} shadowColor="#5d5d5d" shadowBlur={5} shadowOpacity={.26}/>
+      <Rect width={size * 2} height={size * 2} x={-size / 2} y={-size / 2} cornerRadius={5} fill={p.accent} stroke={p.surface} strokeWidth={1.5} shadowColor="#5d5d5d" shadowBlur={5} shadowOpacity={.26}/>
       <Line points={[2, 9, 9, 2]} stroke="#fff" strokeWidth={1.4} listening={false}/>
     </Group>}
   </Group>;
@@ -118,6 +120,7 @@ function Chair({ x, y, fill = '#9a9a9a', scale = 1 }) {
 }
 
 function Desk({ desk, position, width, height, manager, hovered, onHover, onClick, onDragEnd, employee }) {
+  const p=useOfficePalette();
   const x = position.x * width, y = position.y * height;
   const scale = clamp(Math.min(width, height) / 470, .76, 1.16);
   const w = 62 * scale, h = 38 * scale;
@@ -135,7 +138,7 @@ function Desk({ desk, position, width, height, manager, hovered, onHover, onClic
     onMouseLeave={() => onHover(null)}
   >
     <Chair x={w / 2} y={h + 4} scale={scale}/>
-    <Rect x={4} y={h * .37} width={w - 8} height={h * .57} cornerRadius={5} fill="#a7a7a7" stroke={hovered ? '#787878' : '#888888'} strokeWidth={hovered ? 2 : 1} shadowColor="#3e3e3e" shadowBlur={5} shadowOpacity={.14} shadowOffsetY={2}/>
+    <Rect x={4} y={h * .37} width={w - 8} height={h * .57} cornerRadius={5} fill={p.furniture} stroke={hovered ? p.accent : p.border} strokeWidth={hovered ? 2 : 1} shadowColor="#3e3e3e" shadowBlur={5} shadowOpacity={.14} shadowOffsetY={2}/>
     <Rect x={w * .28} y={0} width={w * .44} height={h * .5} cornerRadius={4} fill="#353535" stroke="#272727" strokeWidth={1}/>
     <Rect x={w * .32} y={3} width={w * .36} height={h * .36} cornerRadius={2} fillLinearGradientStartPoint={{ x: 0, y: 0 }} fillLinearGradientEndPoint={{ x: w * .36, y: h * .36 }} fillLinearGradientColorStops={[0, '#ededed', 1, '#cbcbcb']}/>
     <Line points={[w * .38, h * .13, w * .58, h * .13]} stroke="#a6a6a6" strokeWidth={1}/>
@@ -144,11 +147,12 @@ function Desk({ desk, position, width, height, manager, hovered, onHover, onClic
     <Rect x={w * .24} y={h * .59} width={w * .27} height={h * .14} cornerRadius={2} fill="#efefef"/>
     <Rect x={w * .69} y={h * .57} width={w * .11} height={h * .18} cornerRadius={3} fill="#838383"/>
     <Plant x={w * .92} y={h * .68} scale={.45 * scale}/>
-    <Text x={0} y={h + 16} width={w + 18} text={desk.label || 'Desk'} fontSize={8} fontStyle="bold" fill="#727272"/>
+    <Text x={0} y={h + 16} width={w + 18} text={desk.label || 'Desk'} fontSize={8} fontStyle="bold" fill={p.muted}/>
   </Group>;
 }
 
 function MeetingTable({ room, width, height }) {
+  const p=useOfficePalette();
   const cx = (room.x + room.w / 2) * width;
   const cy = (room.y + room.h * .65) * height;
   const tableWidth = Math.max(62, Math.min(room.w * width * .48, width * .26));
@@ -159,15 +163,16 @@ function MeetingTable({ room, width, height }) {
     <Chair x={cx - tableWidth * .58} y={cy} scale={chairScale}/>
     <Chair x={cx + tableWidth * .58} y={cy} scale={chairScale}/>
     <Ellipse x={cx} y={cy + 5} radiusX={tableWidth * .53} radiusY={tableHeight * .62} fill="#333333" opacity={.13}/>
-    <Rect x={cx - tableWidth / 2} y={cy - tableHeight / 2} width={tableWidth} height={tableHeight} cornerRadius={tableHeight / 2} fill="#c0c0c0" stroke="#8f8f8f" strokeWidth={1.2} shadowColor="#3c3c3c" shadowBlur={5} shadowOpacity={.13} shadowOffsetY={2}/>
+    <Rect x={cx - tableWidth / 2} y={cy - tableHeight / 2} width={tableWidth} height={tableHeight} cornerRadius={tableHeight / 2} fill={p.furniture} stroke={p.border} strokeWidth={1.2} shadowColor="#3c3c3c" shadowBlur={5} shadowOpacity={.13} shadowOffsetY={2}/>
     <Rect x={cx - tableWidth * .1} y={cy - tableHeight * .22} width={tableWidth * .2} height={tableHeight * .43} cornerRadius={3} fill="#484848"/>
     <Rect x={cx - tableWidth * .075} y={cy - tableHeight * .16} width={tableWidth * .15} height={tableHeight * .28} cornerRadius={2} fill="#e6e6e6"/>
     <Rect x={cx + tableWidth * .2} y={cy - tableHeight * .2} width={tableWidth * .1} height={tableHeight * .31} cornerRadius={2} fill="#f4f4f4" stroke="#ababab" strokeWidth={.7}/>
-    <Text x={cx - 40} y={cy + tableHeight * .73} width={80} align="center" text="TEAM TABLE" fontSize={8} fontStyle="bold" letterSpacing={.5} fill="#7c7c7c"/>
+    <Text x={cx - 40} y={cy + tableHeight * .73} width={80} align="center" text="TEAM TABLE" fontSize={8} fontStyle="bold" letterSpacing={.5} fill={p.muted}/>
   </Group>;
 }
 
 function CoffeeStation({ room, width, height, brewing, onStart }) {
+  const p=useOfficePalette();
   const size = Math.min(width, height);
   const machineWidth = clamp(size * .13, 48, 65), machineHeight = clamp(size * .15, 54, 68);
   const cx = room ? (room.x + room.w * .73) * width : width * .88;
@@ -185,56 +190,32 @@ function CoffeeStation({ room, width, height, brewing, onStart }) {
       <Ellipse x={0} y={-4} radiusX={3.8} radiusY={1.4} fill="#505050"/>
       <Arc x={5} y={0} innerRadius={1.5} outerRadius={3.5} angle={180} rotation={270} stroke="#7e7e7e" strokeWidth={1}/>
     </Group>
-    <Text x={-54} y={machineHeight * .5} width={108} align="center" text={brewing ? 'BREWING' : 'COFFEE MACHINE'} fontSize={8} fontStyle="bold" letterSpacing={.4} fill="#7a7a7a"/>
+    <Text x={-54} y={machineHeight * .5} width={108} align="center" text={brewing ? 'BREWING' : 'COFFEE MACHINE'} fontSize={8} fontStyle="bold" letterSpacing={.4} fill={p.muted}/>
   </Group>;
 }
 
-function EmployeeToken({ employee, index, position, width, height, now, reducedMotion, selected, manager, onClick, onDragEnd }) {
-  const radius = clamp(Math.min(width, height) * .043, 15, 20);
-  const activity = getActivity(employee);
-  const seed = Array.from(String(employee.id || 'crew')).reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
-  const skin = skinColors[(seed >> 2) % skinColors.length];
-  const hair = hairColors[seed % hairColors.length];
-  const status = statusColors[activity] || statusColors.idle;
-  const canDrag = manager && activity !== 'meeting';
-  const bob = reducedMotion || activity !== 'walking' ? 0 : Math.sin(now / (activity === 'walking' ? 92 : 230) + seed) * (activity === 'walking' ? 1.7 : .65);
-  const work = 0;
-  const avatar = String(employee.avatar || String(employee.name || 'C').split(/\s+/).map((part) => part[0]).slice(0, 2).join('')).slice(0, 2).toUpperCase();
-  const initials = firstName(employee);
-  const x = position.x * width, y = position.y * height;
-  const opacity = ['paused', 'draft'].includes(activity) ? .76 : 1;
-  return <Group
-    x={x}
-    y={y}
-    draggable={canDrag}
-    dragBoundFunc={(point) => ({ x: clamp(point.x, 0, Math.max(0, width - radius * 2)), y: clamp(point.y, 0, Math.max(0, height - radius * 2 - 25)) })}
-    onDragEnd={(event) => onDragEnd(employee, event.target.x() / width, event.target.y() / height)}
-    onClick={(event) => { event.cancelBubble = true; onClick({ type: 'employee', id: employee.id, item: employee, draggable: canDrag }); }}
-    onTap={(event) => { event.cancelBubble = true; onClick({ type: 'employee', id: employee.id, item: employee, draggable: canDrag }); }}
-    onMouseEnter={(event) => { event.target.getStage().container().style.cursor = canDrag ? 'grab' : 'pointer'; }}
-    onMouseLeave={(event) => { event.target.getStage().container().style.cursor = 'default'; }}
-    opacity={opacity}
-  >
-    <Ellipse x={radius} y={radius * 2.13} radiusX={radius * .72} radiusY={radius * .22} fill="#323232" opacity={.16}/>
-    {['working', 'waiting', 'meeting', 'walking'].includes(activity) && <Circle x={radius} y={radius + bob} radius={radius + 5} fill={status} opacity={.11}/>}
-    <Circle x={radius} y={radius + bob} radius={radius + 2.5} fill="#fff" shadowColor="#363636" shadowBlur={8} shadowOpacity={.16} shadowOffsetY={2}/>
-    {selected && <Circle x={radius} y={radius + bob} radius={radius + 4} stroke="#6f6f6f" strokeWidth={2.5}/>}
-    <Circle x={radius} y={radius + bob} radius={radius * .84} fill={status}/>
-    <Circle x={radius} y={radius * .67 + bob} radius={radius * .28} fill={skin}/>
-    <Arc x={radius} y={radius * .68 + bob} innerRadius={radius * .16} outerRadius={radius * .3} angle={192} rotation={174} fill={hair}/>
-    <Rect x={radius * .48} y={radius * 1.01 + bob + work} width={radius * 1.04} height={radius * .54} cornerRadius={radius * .32} fill="#fff"/>
-    <Rect x={radius * .57} y={radius * 1.09 + bob + work} width={radius * .86} height={radius * .42} cornerRadius={radius * .25} fill={status}/>
-    <Text x={radius * .6} y={radius * 1.18 + bob + work} width={radius * .8} align="center" text={avatar} fontSize={Math.max(7, radius * .3)} fontStyle="bold" fill="#fff"/>
-    <Circle x={radius * 1.76} y={radius * .37 + bob} radius={5} fill="#fff" shadowColor="#3e3e3e" shadowBlur={3} shadowOpacity={.15}/>
-    <Circle x={radius * 1.76} y={radius * .37 + bob} radius={3.1} fill={status}/>
-    <Group y={radius * 2.25}>
-      <Rect x={radius - 38} y={0} width={76} height={17} cornerRadius={8.5} fill="#fff" shadowColor="#3c3c3c" shadowBlur={5} shadowOpacity={.11} shadowOffsetY={1}/>
-      <Circle x={radius - 29} y={8.5} radius={2.8} fill={status}/>
-      <Text x={radius - 23} y={3.5} width={60} text={initials} fontSize={8} fontStyle="bold" fill="#414141" ellipsis/>
-    </Group>
-    {activity === 'waiting' && <Group x={radius * 1.45} y={-radius * .1}><Circle radius={7} fill="#fff"/><Text x={-4} y={-6} text="…" fontSize={11} fontStyle="bold" fill="#787878"/></Group>}
-    {activity === 'meeting' && <Group x={radius * 1.5} y={-radius * .5}><Rect width={19} height={12} cornerRadius={5} fill="#fff"/><Circle x={6} y={6} radius={1.3} fill="#707070"/><Circle x={12} y={6} radius={1.3} fill="#707070"/></Group>}
-    <Text x={radius - 30} y={radius * 2.25 + 20} width={60} align="center" text={activity.replace('_', ' ')} fontSize={7} fontStyle="bold" fill={status} opacity={.92}/>
+function EmployeeToken({ employee, position, width, height, now, reducedMotion, selected, manager, onClick, onDragEnd }) {
+  const p=useOfficePalette();
+  const radius=clamp(Math.min(width,height)*.043,16,21);
+  const activity=getActivity(employee),canDrag=manager&&activity!=='meeting';
+  const status=p.status[activity]||p.muted;
+  const bob=reducedMotion||activity!=='walking'?0:Math.sin(now/92)*1.2;
+  const avatar=String(employee.avatar||String(employee.name||'C').split(/\s+/).map(part=>part[0]).slice(0,2).join('')).slice(0,3).toUpperCase();
+  const x=position.x*width,y=position.y*height;
+  return <Group x={x} y={y} draggable={canDrag}
+    dragBoundFunc={point=>({x:clamp(point.x,0,Math.max(0,width-radius*2)),y:clamp(point.y,0,Math.max(0,height-radius*2-28))})}
+    onDragEnd={event=>onDragEnd(employee,event.target.x()/width,event.target.y()/height)}
+    onClick={event=>{event.cancelBubble=true;onClick({type:'employee',id:employee.id,item:employee,draggable:canDrag});}}
+    onTap={event=>{event.cancelBubble=true;onClick({type:'employee',id:employee.id,item:employee,draggable:canDrag});}}
+    onMouseEnter={event=>{event.target.getStage().container().style.cursor=canDrag?'grab':'pointer';}}
+    onMouseLeave={event=>{event.target.getStage().container().style.cursor='default';}}>
+    <Rect y={bob} width={radius*2} height={radius*2} cornerRadius={10} fill={p.badge} stroke={selected?p.accent:p.border} strokeWidth={selected?2:1} shadowColor="#000" shadowBlur={8} shadowOpacity={.12} shadowOffsetY={2}/>
+    <Path x={radius*.23} y={radius*.13+bob} scaleX={radius*.032} scaleY={radius*.032} data={emblemPaths[emblemIndex(employee.id||employee.name)]} fill={p.accent} fillRule="evenodd" listening={false}/>
+    <Text x={radius*.75} y={radius*1.48+bob} width={radius*1.05} align="right" text={avatar} fontSize={7} fontFamily="IBM Plex Mono, monospace" fill={p.accent} listening={false}/>
+    <Circle x={radius*1.9} y={bob+2} radius={4.5} fill={status} stroke={p.surface} strokeWidth={1.5}/>
+    <Rect x={radius-42} y={radius*2+6} width={84} height={18} cornerRadius={5} fill={p.surface} opacity={.97}/>
+    <Text x={radius-40} y={radius*2+11} width={80} text={firstName(employee)} align="center" fontSize={9} fontStyle="bold" fill={p.text} ellipsis/>
+    <Text x={radius-40} y={radius*2+29} width={80} text={activity.replace('_',' ')} align="center" fontSize={8} fill={status}/>
   </Group>;
 }
 
@@ -416,7 +397,7 @@ export const KonvaOfficeScene = forwardRef(function KonvaOfficeScene({
     ['room:' + room.id]: { ...positionFor(previous, 'room', room), w, h },
   }));
 
-  return <div ref={host} className="office-konva-stage" role="img" aria-label={'Illustrated office floor map with ' + rooms.length + ' rooms, ' + desks.length + ' desks, and ' + employees.length + ' teammates.'} aria-describedby="office-directory-hint" tabIndex="0">
+  return <div ref={host} className="office-konva-stage" role="img" aria-label={'Office plan with ' + rooms.length + ' rooms, ' + desks.length + ' desks, and ' + employees.length + ' teammates.'} aria-describedby="office-directory-hint" tabIndex="0">
     {size.width > 1 && size.height > 1 && <Stage width={size.width} height={size.height}>
       <FloorPlan width={size.width} height={size.height}/>
       <Layer>
