@@ -1,1 +1,1 @@
-export { useSecureCookie } from '../build/cookies.js';
+export { useSecureCookie } from '../build/security/cookies.js';

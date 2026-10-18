@@ -5,7 +5,7 @@ import { Brand, Button, Field } from '../components/ui.jsx';
 
 export function AuthView({ invite, signedIn, authProvider, onComplete, notify }) {
   const [mode, setMode] = useState(invite ? 'join' : 'login');
-  const [working, setWorking] = useState(false);
+  const [working, setWorking] = useState(false),[error,setError]=useState('');
   const [awaitingOtp, setAwaitingOtp] = useState(null);
   async function finishNeonFlow(email) {
     if (mode === 'signup') await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({ email }) });
@@ -14,7 +14,7 @@ export function AuthView({ invite, signedIn, authProvider, onComplete, notify })
     else await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email }) });
   }
   async function submit(event) {
-    event.preventDefault(); setWorking(true);
+    event.preventDefault();setError('');setWorking(true);
     const form = event.currentTarget, values = formObject(form);
     try {
       if (authProvider === 'neon') {
@@ -44,10 +44,10 @@ export function AuthView({ invite, signedIn, authProvider, onComplete, notify })
       }
       if (invite) history.replaceState({}, '', '/');
       await onComplete(); notify(mode === 'signup' ? 'Workspace created. Add your first employee.' : mode === 'join' ? 'Invitation accepted.' : 'You’re signed in.');
-    } catch (error) { notify(error.message, true); setWorking(false); }
+    } catch (error) { setError(error.message); setWorking(false); }
   }
   async function verifyOtp(event) {
-    event.preventDefault(); setWorking(true);
+    event.preventDefault();setError('');setWorking(true);
     const otp = String(formObject(event.currentTarget).otp || '').trim();
     try {
       await neonAuth('email-otp/verify-email', { body: { email: awaitingOtp.email, otp } });
@@ -58,19 +58,19 @@ export function AuthView({ invite, signedIn, authProvider, onComplete, notify })
       setAwaitingOtp(null);
       if (invite) history.replaceState({}, '', '/');
       await onComplete(); notify(mode === 'signup' ? 'Workspace created. Add your first employee.' : mode === 'join' ? 'Invitation accepted.' : 'You’re signed in.');
-    } catch (error) { notify(error.message, true); setWorking(false); }
+    } catch (error) { setError(error.message); setWorking(false); }
   }
   async function resendOtp() {
     try { await neonAuth('email-otp/send-verification-otp', { body: { email: awaitingOtp.email, type: 'email-verification' } }); notify('Sent a new code.'); }
-    catch (error) { notify(error.message, true); }
+    catch (error) { setError(error.message); }
   }
   async function acceptExisting() {
     setWorking(true);
     try { await api('/api/invitations/accept', { method: 'POST', body: JSON.stringify({ token: invite }) }); history.replaceState({}, '', '/'); await onComplete(); notify('Invitation accepted.'); }
-    catch (error) { notify(error.message, true); setWorking(false); }
+    catch (error) { setError(error.message); setWorking(false); }
   }
-  const title = awaitingOtp ? 'Check your email' : invite ? 'Accept your invitation' : mode === 'signup' ? 'Create your workspace' : 'Welcome back';
-  const copy = awaitingOtp ? `Enter the verification code we sent to ${awaitingOtp.email}.` : invite ? 'Join your team workspace. Use a password of at least 12 characters.' : mode === 'signup' ? 'Start with one role, one scenario, and a clear approval boundary.' : 'Sign in to see what your AI team has been doing.';
+  const title = awaitingOtp ? 'Check your email' : invite ? 'Accept your invitation' : mode === 'signup' ? 'Create your workspace' : 'Sign in to CrewOS';
+  const copy = awaitingOtp ? `Enter the verification code we sent to ${awaitingOtp.email}.` : invite ? 'Join your team workspace. Use a password of at least 12 characters.' : mode === 'signup' ? 'Create an account to hire and manage your AI employees.' : 'Use your workspace email and password.';
   const label = invite ? mode === 'login' ? 'Sign in and join' : 'Create account and join' : mode === 'signup' ? 'Create workspace' : 'Sign in';
-  return <main className="auth-shell"><section className="auth-story"><Brand/><div className="story-content"><div className="eyebrow">A team with a memory</div><h1>Good work keeps its context.</h1><p>Give every AI employee a role, a desk, and a way to prove the work is right before it goes live.</p><div className="story-runway"><span className="runway-pill"><b>1</b> Define the role</span><span className="runway-arrow">→</span><span className="runway-pill"><b>2</b> Run probation</span><span className="runway-arrow">→</span><span className="runway-pill"><b>3</b> Work together</span></div></div><div className="story-foot">POLICY FIRST · EVIDENCE ALWAYS</div></section><section className="auth-panel"><div className="auth-box"><div className="eyebrow">{awaitingOtp ? 'VERIFY EMAIL' : invite ? 'TEAM INVITATION' : mode === 'signup' ? 'SETUP' : 'SIGN IN'}</div><h2>{title}</h2><p>{copy}</p>{awaitingOtp ? <form onSubmit={verifyOtp} className="form-grid"><Field label="Verification code" name="otp" inputMode="numeric" autoComplete="one-time-code"/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>Verify →</Button></div><button type="button" className="auth-switch" onClick={resendOtp} disabled={working}>Resend code</button><button type="button" className="auth-switch" onClick={() => setAwaitingOtp(null)} disabled={working}>Use a different email</button></form> : <>{!invite && <div className="auth-tabs"><button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Create workspace</button></div>}{invite && !signedIn && <button type="button" className="auth-switch" onClick={() => setMode(mode === 'join' ? 'login' : 'join')}>{mode === 'join' ? 'Already have an account? Sign in' : 'Create an account to join'}</button>}{invite && signedIn ? <Button kind="btn-primary" onClick={acceptExisting} disabled={working}>Accept with {signedIn.email}</Button> : <form onSubmit={submit} className="form-grid">{(mode === 'signup' || mode === 'join') && <Field label="Your name" name="name" autoComplete="name"/>}{mode === 'signup' && <Field label="Organization" name="organization" autoComplete="organization"/>}<Field label="Work email" name="email" type="email" autoComplete="email"/><Field label="Password" name="password" type="password" minLength={mode === 'login' ? 1 : 12} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} hint={mode === 'login' ? '' : 'Use 12 characters or more.'}/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>{label} →</Button></div></form>}</>}</div></section></main>;
+  return <main className="auth-layout"><section className="auth-story"><Brand/><div className="story-content"><h1>Your team’s work,<br/>with the context intact.</h1><p>Define a role, review it in probation, and assign work when it is ready.</p></div><div className="story-foot">CrewOS</div></section><section className="auth-panel"><div className="auth-box"><h2>{title}</h2><p>{copy}</p>{error&&<p className="form-error" role="alert">{error}</p>}{awaitingOtp ? <form onSubmit={verifyOtp} className="form-grid"><Field label="Verification code" name="otp" inputMode="numeric" pattern="[0-9]+" autoComplete="one-time-code"/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>Verify email</Button></div><button type="button" className="auth-switch" onClick={resendOtp} disabled={working}>Resend code</button><button type="button" className="auth-switch" onClick={() => setAwaitingOtp(null)} disabled={working}>Use a different email</button></form> : <>{!invite && <div className="auth-tabs"><button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => setMode('signup')}>Create workspace</button></div>}{invite && !signedIn && <button type="button" className="auth-switch" onClick={() => setMode(mode === 'join' ? 'login' : 'join')}>{mode === 'join' ? 'Already have an account? Sign in' : 'Create an account to join'}</button>}{invite && signedIn ? <Button kind="btn-primary" onClick={acceptExisting} disabled={working}>Accept with {signedIn.email}</Button> : <form onSubmit={submit} className="form-grid">{(mode === 'signup' || mode === 'join') && <Field label="Your name" name="name" autoComplete="name"/>}{mode === 'signup' && <Field label="Organization" name="organization" autoComplete="organization"/>}<Field label="Work email" name="email" type="email" autoComplete="email"/><Field label="Password" name="password" type="password" minLength={mode === 'login' ? 1 : 12} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} hint={mode === 'login' ? '' : 'Use 12 characters or more.'}/><div className="field full"><Button type="submit" kind="btn-primary" disabled={working}>{label}</Button></div></form>}</>}</div></section></main>;
 }

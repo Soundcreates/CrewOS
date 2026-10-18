@@ -66,7 +66,7 @@ test('typed Jira adapter covers project, issue, scope, and workflow-verification
     assert.equal(await jira.validateJiraProject(orgId, cloudId, 'MISSING'), null);
 
     const created = await jira.createJiraIssue(orgId, { title: 'Review access', description: 'Check roles and grants.' });
-    assert.deepEqual(created, { ok: true, issueId: 'OPS-42', issueKey: 'OPS-42', projectKey: 'OPS' });
+    assert.deepEqual(created, { ok: true, issueId: 'OPS-42', issueKey: 'OPS-42', projectKey: 'OPS', url:'https://crewos.atlassian.net/browse/OPS-42' });
     const createRequest = requests.find((request) => request.options.method === 'POST');
     assert.equal(JSON.parse(createRequest.options.body).fields.issuetype.name, 'Bug');
     assert.equal(JSON.parse(createRequest.options.body).fields.description.content[0].content[0].text, 'Check roles and grants.');

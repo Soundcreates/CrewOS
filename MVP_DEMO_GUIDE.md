@@ -15,7 +15,7 @@ Open `http://127.0.0.1:4173`, choose **Create workspace**, and create the owner 
 
 | Variable or service | Required for this demo? | Purpose |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | No | Enables model-generated spec drafts, scenario drafts, meeting briefs/messages/decisions, and embeddings. Without it, the app uses local fallback behavior and lexical memory search. |
+| `DEV_LLM_API_KEY` | Optional | Enables model-generated spec drafts, scenario drafts, meeting briefs/messages/decisions, and embeddings through the local OpenAI-compatible endpoint. Without it, the app uses local fallback behavior and lexical memory search. Production uses `OPENROUTER_API_KEY`. |
 | `APP_MASTER_KEY` | Only if saving keys in Settings | Encrypts integration keys entered in the UI; use at least 24 characters. Keys supplied directly as server environment variables do not use the app vault. |
 | `SOLARI_API_KEY` | No | Required only for real browser, sandbox, or desktop sessions and Solari-backed simulation actions. |
 | Atlassian OAuth app and Jira account/project | No | Needed only for Jira integration; requires `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET`, and `ATLASSIAN_OAUTH_REDIRECT_URI` on the server. The callback must end in `/oauth/jira/callback`; request `read:jira-work`, `write:jira-work`, and `offline_access`. Jira is not part of this demo. |

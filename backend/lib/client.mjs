@@ -1,1 +1,1 @@
-export { CrewOSError, CrewOSClient } from '../build/client.js';
+export { CrewOSError, CrewOSClient } from '../build/sdk/client.js';

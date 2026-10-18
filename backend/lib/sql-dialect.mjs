@@ -1,1 +1,1 @@
-export { postgresSql, sqliteSql } from '../build/sql-dialect.js';
+export { postgresSql, sqliteSql } from '../build/infrastructure/sql-dialect.js';

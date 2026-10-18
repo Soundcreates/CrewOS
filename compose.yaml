@@ -11,6 +11,8 @@ services:
       NODE_ENV: development
       HOST: 0.0.0.0
       PORT: 4173
+      # The app runs in a container; its 127.0.0.1 is not the Mac host.
+      DEV_LLM_BASE_URL: ${DEV_LLM_CONTAINER_BASE_URL:-http://host.docker.internal:8317/v1}
       DATABASE_FILE: /data/crewos.sqlite
       PYTHON: /opt/venv/bin/python
     volumes:

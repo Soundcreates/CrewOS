@@ -107,7 +107,7 @@ test('storeMemory writes vectors and usage metadata, while keeping workspace and
     assert.equal(saved.title, 'Refund follow-up');
     assert.equal(saved.body, 'Verify the refund receipt.');
     assert.equal(saved.confidence, 1);
-    assert.equal((await get('SELECT embedding FROM memories WHERE id=?', saved.id)).embedding, null);
+    assert.deepEqual(JSON.parse((await get('SELECT embedding FROM memories WHERE id=?', saved.id)).embedding),[0.8,0.2]);
     assert.deepEqual(usage, [{ model: 'mock-embedding-model', inputTokens: 8, outputTokens: 0, totalTokens: 8 }]);
     const upsert = requests.find(({ url }) => url.pathname === '/vectors/upsert');
     assert.equal(upsert.body.namespace, orgId);
@@ -205,9 +205,9 @@ test('indexPersistedMemory indexes existing records, records usage, and preserve
     await indexPersistedMemory('missing_memory', orgId);
     assert.equal(requests.length, 0);
     await indexPersistedMemory('mem_to_index_success', orgId, undefined, (entry) => successUsage.push(entry));
-    assert.equal((await get('SELECT embedding FROM memories WHERE id=?', 'mem_to_index_success')).embedding, null);
+    assert.deepEqual(JSON.parse((await get('SELECT embedding FROM memories WHERE id=?', 'mem_to_index_success')).embedding),[0.6,0.4]);
     assert.deepEqual(successUsage, [{ model: 'mock-embedding-model', inputTokens: 8, outputTokens: 0, totalTokens: 8 }]);
-    await indexPersistedMemory('mem_to_index', orgId, undefined, (entry) => usage.push(entry));
+    await assert.rejects(indexPersistedMemory('mem_to_index', orgId, undefined, (entry) => usage.push(entry)),/Vector index unavailable/);
     assert.deepEqual(JSON.parse((await get('SELECT embedding FROM memories WHERE id=?', 'mem_to_index')).embedding), [0.6, 0.4]);
     assert.deepEqual(usage, [{ model: 'mock-embedding-model', inputTokens: 8, outputTokens: 0, totalTokens: 8 }]);
     const vector = requests.find(({ url, body }) => url.pathname === '/vectors/upsert' && body.vectors[0].id === 'mem_to_index_success').body.vectors[0];

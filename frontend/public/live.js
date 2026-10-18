@@ -1,4 +1,5 @@
 const status = document.querySelector('#status');
+document.querySelector('#reconnect')?.addEventListener('click',()=>location.reload());
 let rfb;
 let browserTimer;
 let frameUrl;

@@ -35,6 +35,7 @@ export interface PolicyResult {
 export class PolicyValidationError extends Error {}
 
 export const TOOL_CATALOG: ToolCatalogEntry[] = [
+  { key: 'tinyfish.search', label: 'Search the public web', group: 'TinyFish search', input: { query: 'market demand for an AI fitness tracker', purpose: 'Find current public evidence about market demand.' } },
   { key: 'solari.browser.open', label: 'Open a web page', group: 'Solari browser', input: { url: 'https://example.com' } },
   { key: 'solari.browser.interact', label: 'Interact with an already-open web page', group: 'Solari browser', input: { actions: [{ action: 'click', selector: 'button[type="submit"]' }, { action: 'assertText', text: 'Saved' }] } },
   { key: 'solari.sandbox.echo', label: 'Run a sandbox check', group: 'Solari sandbox', input: { message: 'hello' } },

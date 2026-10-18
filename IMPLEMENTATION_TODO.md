@@ -1,3 +1,24 @@
+# Private pilot implementation update
+
+The current pilot implementation supersedes historical prototype architecture and test-count claims below. Scope: support → Jira, native Slack task submission/status/notifications, and approvals inside CrewOS.
+
+- [x] Correct root checkpoint lookup and validate approval recovery across a real process restart.
+- [x] Fix undefined planner variables and the Solari session validator import; add JavaScript undefined-symbol checking.
+- [x] Enforce tool-call limits and require verified action evidence before task completion.
+- [x] Bind approvals to immutable actions; share consumption between HTTP and MCP.
+- [x] Pin workflow spec/deployment versions, recheck authority, fence workflow/action writes, serialize employee claims, and expire approvals.
+- [x] Add required pilot probation through the same graph with controlled adapters and policy-revision-bound deployment evidence.
+- [x] Add Jira operation correlation, field read-back, reconciliation and dashboard artifact projection.
+- [x] Add native Slack OAuth, explicit account linking, channel restrictions, signed/deduplicated commands and a retrying notification outbox.
+- [x] Add separate API/worker entrypoints and durable dashboard jobs for uploads, simulations and meetings.
+- [x] Add memory index/delete jobs, local-vector retention and whole-corpus lexical candidate lookup.
+- [x] Reconcile meeting-action status and make runtime provisioning reservations recoverable.
+- [x] Add production Compose, readiness checks, bounded shutdown, CI, backup/restore tools and a pilot runbook.
+- [x] Validate disposable PostgreSQL migrations/jobs/memory/checkpoints, two worker processes (12 tasks, 12 effects, zero duplicates), and backup/restore including overwrite refusal.
+- [ ] Complete live staging acceptance in PILOT_RUNBOOK.md: verified Neon identities/tenancy, real Slack/Jira OAuth, worker interruption/reconciliation, multi-worker PostgreSQL, browser journey, restore and rollout.
+
+Historical nine-phase scope follows. Local implementation is not evidence of passing live release gates.
+
 # Report implementation checklist
 
 Source: `deep-research-report (3).md`. Keep the full nine-phase scope active until every phase has implementation evidence.

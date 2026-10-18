@@ -1,7 +1,7 @@
 import { canExecuteSimulationTool, validateBrowserActions, validatePublicBrowserTarget } from 'solari-crew-core';
 import { createHash } from 'node:crypto';
 import { all, get, id, now, run } from './db.mjs';
-import { assertPublicHost } from './solari-network.mjs';
+import { assertPublicHost, validateSolariBrowserSession } from './solari-network.mjs';
 
 export { assertPublicHost, isPrivateAddress, validateSolariBrowserSession } from './solari-network.mjs';
 
@@ -187,8 +187,40 @@ async function routePublicRequests(context, { readOnly = false } = {}) {
 
 async function navigatePublicPage(page, target) {
   const response = await page.goto(target.toString(), { waitUntil: 'domcontentloaded', timeout: 30000 });
-  if (!response || !response.ok()) throw new Error(`Browser navigation failed${response ? ` (HTTP ${response.status()})` : ' without an HTTP response'}.`);
+  if (!response || !response.ok()) {
+    const status = response?.status();
+    const error = new Error(`Browser navigation failed${response ? ` (HTTP ${status})` : ' without an HTTP response'}.`);
+    if (Number.isInteger(status)) error.httpStatus = status;
+    throw error;
+  }
   return response.status();
+}
+
+async function publicPageLinks(page) {
+  const anchors = await page.locator('a[href]').evaluateAll((nodes) => nodes.map((node) => ({
+    text: String(node.innerText || node.getAttribute('aria-label') || '').trim().slice(0, 160),
+    href: node.href,
+  }))).catch(() => []);
+  const seen = new Set();
+  const links = [];
+  for (const anchor of anchors) {
+    let url;
+    try {
+      url = new URL(anchor.href, page.url());
+      if (['www.google.com', 'google.com'].includes(url.hostname.toLowerCase()) && url.pathname === '/url') {
+        const destination = url.searchParams.get('q') || url.searchParams.get('url');
+        if (destination) url = new URL(destination);
+      }
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
+      url.hash = '';
+    } catch { continue; }
+    const normalized = url.toString();
+    if (seen.has(normalized) || normalized === page.url()) continue;
+    seen.add(normalized);
+    links.push({ text: anchor.text, url: normalized });
+    if (links.length >= 40) break;
+  }
+  return links;
 }
 
 async function previousBrowserSessionId(orgId, workflowId, stepIndex) {
@@ -202,7 +234,7 @@ async function previousBrowserSessionId(orgId, workflowId, stepIndex) {
   } catch { return null; }
 }
 
-async function reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey) {
+async function reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey, readOnly = false) {
   const runtimeKey = `${orgId}:${workflowId}`;
   const client = await solariBrowser(apiKey);
   let browser;
@@ -216,7 +248,7 @@ async function reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey) {
     const { chromium } = await import('patchright-core');
     browser = await chromium.connect(wsEndpoint);
     const context = browser.contexts()[0] ?? await browser.newContext();
-    await routePublicRequests(context);
+    await routePublicRequests(context, { readOnly });
     const page = context.pages()[0] ?? await context.newPage();
     const runtime = { client, browser, page, sessionId, launchMsPending: null, releaseSession: true };
     workflowBrowsers.set(runtimeKey, runtime);
@@ -230,7 +262,7 @@ async function reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey) {
   }
 }
 
-async function workflowBrowserRuntime(orgId, workflowId, stepIndex, apiKey) {
+async function workflowBrowserRuntime(orgId, workflowId, stepIndex, apiKey, readOnly = false) {
   const runtimeKey = `${orgId}:${workflowId}`;
   let runtime = workflowBrowsers.get(runtimeKey);
   if (runtime?.browser.isConnected()) return runtime;
@@ -239,7 +271,7 @@ async function workflowBrowserRuntime(orgId, workflowId, stepIndex, apiKey) {
     await runtime.client.close().catch(() => {});
   }
   const sessionId = await previousBrowserSessionId(orgId, workflowId, stepIndex);
-  return sessionId ? reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey) : null;
+  return sessionId ? reattachWorkflowBrowser(orgId, workflowId, sessionId, apiKey, readOnly) : null;
 }
 
 export async function runSolariTool(orgId, tool, input, apiKey, profileId = null, workflowId = null, stepIndex = null, { readOnly = false } = {}) {
@@ -252,7 +284,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
     if (workflowId) {
       const runtimeKey = `${orgId}:${workflowId}`;
       let runtime;
-      try { runtime = await workflowBrowserRuntime(orgId, workflowId, stepIndex, key); }
+      try { runtime = await workflowBrowserRuntime(orgId, workflowId, stepIndex, key, readOnly); }
       catch (error) {
         if (error?.code !== 'solari_session_ended') throw error;
       }
@@ -276,7 +308,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
       const httpStatus = await navigatePublicPage(runtime.page, target);
       const launchMs = runtime.launchMsPending;
       runtime.launchMsPending = null;
-      return { ok: true, httpStatus, url: runtime.page.url(), title: await runtime.page.title(), text: (await runtime.page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).slice(0, 1600), sessionId: runtime.sessionId, ...(Number.isFinite(launchMs) ? { launchMs } : {}) };
+      return { ok: true, httpStatus, url: runtime.page.url(), title: await runtime.page.title(), text: (await runtime.page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).slice(0, 1600), links: await publicPageLinks(runtime.page), sessionId: runtime.sessionId, ...(Number.isFinite(launchMs) ? { launchMs } : {}) };
     }
     const client = await solariBrowser(key);
     const launchStartedAt = Date.now();
@@ -290,7 +322,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
       await routePublicRequests(context, { readOnly });
       const page = await context.newPage();
       const httpStatus = await navigatePublicPage(page, target);
-      output = { ok: true, httpStatus, url: page.url(), title: await page.title(), text: (await page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).slice(0, 1600), sessionId: browser.id, launchMs };
+      output = { ok: true, httpStatus, url: page.url(), title: await page.title(), text: (await page.locator('body').innerText({ timeout: 5000 }).catch(() => '')).slice(0, 1600), links: await publicPageLinks(page), sessionId: browser.id, launchMs };
     } finally {
       try { await browser?.close(); }
       finally { await client.close(); }
@@ -301,7 +333,7 @@ export async function runSolariTool(orgId, tool, input, apiKey, profileId = null
     const actions = validateBrowserActions(input?.actions);
     if (readOnly && !actions.every((action) => action.action === 'assertText' || action.action === 'wait')) throw new Error('Read-only simulations allow only browser waits and visible-text assertions.');
     if (!workflowId) throw new Error('Browser interactions require an existing browser opened earlier in the same workflow.');
-    const runtime = await workflowBrowserRuntime(orgId, workflowId, stepIndex, key);
+    const runtime = await workflowBrowserRuntime(orgId, workflowId, stepIndex, key, readOnly);
     if (!runtime?.browser.isConnected()) throw new Error('This workflow has no connected browser session. Open a page earlier in the same task, then retry.');
     const assertions = [];
     for (const [index, action] of actions.entries()) {

@@ -1,27 +1,68 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { provenanceForEditedFields } from 'solari-crew-core';
-import { routeNow } from '../config/navigation.js';
+import { confirmNavigation, routeNow } from '../config/navigation.js';
 import { api, loadRouteData, neonAuth } from '../lib/api.js';
 import { capabilityRows, formObject, isManager, jsonField, lines, pretty } from '../lib/format.js';
 import { AppShell } from '../components/AppShell.jsx';
 import { Dialog } from '../components/Dialog.jsx';
 import { Button, Empty, Toast } from '../components/ui.jsx';
 import { AuthView } from '../pages/AuthPage.jsx';
-import { EmployeesPage, EmployeeDetail, Overview, ProbationPage, TasksPage } from '../pages/OperationsPages.jsx';
-import { CoworkersPage, MeetingsPage, MeetingDetail, MemoryPage } from '../pages/CollaborationPages.jsx';
-import { OfficePage } from '../pages/OfficePages.jsx';
-import { ReportsPage, SettingsPage } from '../pages/AdminPages.jsx';
+const loadPage=(path,name)=>lazy(()=>path().then(module=>({default:module[name]})));
+const Overview=loadPage(()=>import('../pages/OperationsPages.jsx'),'Overview');
+const EmployeesPage=loadPage(()=>import('../pages/OperationsPages.jsx'),'EmployeesPage');
+const EmployeeDetail=loadPage(()=>import('../pages/OperationsPages.jsx'),'EmployeeDetail');
+const ProbationPage=loadPage(()=>import('../pages/OperationsPages.jsx'),'ProbationPage');
+const TasksPage=loadPage(()=>import('../pages/OperationsPages.jsx'),'TasksPage');
+const MemoryPage=loadPage(()=>import('../pages/CollaborationPages.jsx'),'MemoryPage');
+const CoworkersPage=loadPage(()=>import('../pages/CollaborationPages.jsx'),'CoworkersPage');
+const MeetingsPage=loadPage(()=>import('../pages/CollaborationPages.jsx'),'MeetingsPage');
+const MeetingDetail=loadPage(()=>import('../pages/CollaborationPages.jsx'),'MeetingDetail');
+const OfficePage=loadPage(()=>import('../pages/OfficePages.jsx'),'OfficePage');
+const ReportsPage=loadPage(()=>import('../pages/AdminPages.jsx'),'ReportsPage');
+const SettingsPage=loadPage(()=>import('../pages/AdminPages.jsx'),'SettingsPage');
+const IntegrationsPage=loadPage(()=>import('../pages/IntegrationsPage.jsx'),'IntegrationsPage');
+const EmployeeEditor=loadPage(()=>import('../components/forms/EmployeeEditor.jsx'),'EmployeeEditor');
+const SetupPage=loadPage(()=>import('../pages/SetupPage.jsx'),'SetupPage');
+import {LiveViewer} from '../components/LiveViewer.jsx';
+import {OperationsTray} from '../components/OperationsTray.jsx';
+
+function initialTheme() {
+  try {
+    const saved = window.localStorage.getItem('crewos-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {}
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
 export function App() {
-  const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [bootstrapAttempt, setBootstrapAttempt] = useState(0), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState('');
-  const officeLayout = useRef(null);
-  const [revision, setRevision] = useState(0), socket = useRef(null), timer = useRef(null), reconnectTimer = useRef(null), toastTimeout = useRef(null), invite = useMemo(() => new URLSearchParams(location.search).get('invite'), []);
-  const notify = useCallback((message, isError = false) => { setToast({ message, error: isError }); clearTimeout(toastTimeout.current); toastTimeout.current = setTimeout(() => setToast(null), 3200); }, []);
+  const [theme, setTheme] = useState(initialTheme);
+  const [session, setSession] = useState(null), [authProvider, setAuthProvider] = useState('local'), [sessionLoading, setSessionLoading] = useState(true), [bootstrapAttempt, setBootstrapAttempt] = useState(0), [route, setRoute] = useState(routeNow()), [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [dialog, setDialog] = useState(null), [dialogBusy, setDialogBusy] = useState(false), [toast, setToast] = useState(null), [liveState, setLiveState] = useState('Live · changes sync'), [clock, setClock] = useState(''), [taskToOpen, setTaskToOpen] = useState(() => new URLSearchParams(location.hash.split('?')[1]||location.search).get('task'));
+  const officeLayout = useRef(null), lastHash = useRef(location.hash), loadedRoute=useRef(null);
+  const [viewer,setViewer]=useState(null),[invite,setInvite]=useState(()=>new URLSearchParams(location.search).get('invite'));
+  const [revision, setRevision] = useState(0), socket = useRef(null), timer = useRef(null), reconnectTimer = useRef(null), toastTimeout = useRef(null), routeRef = useRef(route);
+  const notify = useCallback((message, isError = false) => { setToast({ message, error: isError }); clearTimeout(toastTimeout.current); if(!isError) toastTimeout.current = setTimeout(() => setToast(null), 4000); }, []);
+  const toggleTheme = useCallback(() => setTheme((current) => current === 'dark' ? 'light' : 'dark'), []);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const go = useCallback((next) => { const target = String(next || 'overview'); location.hash = ['overview', ''].includes(target) ? '' : target; setRoute(target); }, []);
-  const updateSession = useCallback(async () => { const current = await api('/api/auth/me'); setSession(current); return current; }, []);
+  const syncWorkflowSnapshot = useCallback((workflow) => setData((current) => {
+    if (!current?.workflows || !workflow?.id) return current;
+    const index = current.workflows.findIndex((item) => item.id === workflow.id);
+    const workflows = [...current.workflows];
+    if (workflow.removed) workflows.splice(index, index < 0 ? 0 : 1);
+    else if (index >= 0) workflows[index] = { ...workflows[index], ...workflow, id: workflows[index].id, goal: workflows[index].goal };
+    else if (!workflows.some((item) => item.id === workflow.id)) workflows.unshift(workflow);
+    return { ...current, workflows };
+  }), []);
+  const consumeTaskToOpen = useCallback(() => setTaskToOpen(null), []);
+  const go = useCallback((next) => { const target = String(next || 'overview'); if(target.split('?')[0]!==routeRef.current && !confirmNavigation())return; location.hash = ['overview', ''].includes(target) ? '' : target; lastHash.current=location.hash; setRoute(routeNow()); }, []);
+  const updateSession = useCallback(async () => { const current = await api('/api/auth/me'); setSession(current);setInvite(new URLSearchParams(location.search).get('invite'));return current; }, []);
 
-  useEffect(() => { const handler = () => setRoute(routeNow()); window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []);
+  useEffect(() => { routeRef.current = route; }, [route]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try { window.localStorage.setItem('crewos-theme', theme); } catch {}
+  }, [theme]);
+  useEffect(() => { const handler = () => {const next=routeNow();if(next!==routeRef.current&&!confirmNavigation()){history.replaceState(null,'',location.pathname+location.search+lastHash.current);return;}lastHash.current=location.hash;setRoute(next);const task=new URLSearchParams(location.hash.split('?')[1]).get('task');if(task)setTaskToOpen(task);}; window.addEventListener('hashchange', handler); return () => window.removeEventListener('hashchange', handler); }, []);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -29,7 +70,7 @@ export function App() {
       if (!active) return;
       active = false;
       controller.abort();
-      setError('The backend did not respond within 12 seconds. Check that Docker Compose is healthy on port 4173, then retry.');
+      setError('The backend did not respond within 12 seconds. Start the workspace services, then retry.');
       setSessionLoading(false);
     }, 12000);
     Promise.all([
@@ -50,15 +91,18 @@ export function App() {
     });
     return () => { active = false; clearTimeout(timeout); controller.abort(); };
   }, [bootstrapAttempt]);
-  useEffect(() => { if (!session?.user) return; let active = true; setLoading(true); setError(''); loadRouteData(route, session).then((value) => { if (active) { setData(value); setLoading(false); } }).catch((err) => { if (active) { setError(err.message); setData(null); setLoading(false); } }); return () => { active = false; }; }, [route, session?.organization?.id, session?.organization?.role, revision]);
-  useEffect(() => { if (!session?.user) { socket.current?.close(); socket.current = null; return; } let active = true; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; const connect = () => { if (!active) return; setLiveState('Connecting…'); const ws = new WebSocket(protocol + '//' + location.host + '/api/live'); socket.current = ws; ws.addEventListener('open', () => { if (active) { setLiveState('Live · changes sync'); refresh(); } }); ws.addEventListener('message', () => { clearTimeout(timer.current); timer.current = setTimeout(refresh, 500); }); ws.addEventListener('close', () => { if (active) { setLiveState('Reconnecting…'); reconnectTimer.current = setTimeout(connect, 1800); } }); }; connect(); return () => { active = false; clearTimeout(timer.current); clearTimeout(reconnectTimer.current); socket.current?.close(); socket.current = null; }; }, [session?.user?.id, refresh]);
+  useEffect(() => { if (!session?.user) return; let active = true; if(loadedRoute.current!==route+'|'+session.organization.id)setLoading(true); setError(''); loadRouteData(route, session).then((value) => { if (active) { setData(value); loadedRoute.current=route+'|'+session.organization.id;setLoading(false); } }).catch((err) => { if (active) { setError(err.message);setData(null);loadedRoute.current=route+'|'+session.organization.id;setLoading(false); } }); return () => { active = false; }; }, [route, session?.organization?.id, session?.organization?.role, revision]);
+  useEffect(() => { if (!session?.user) { socket.current?.close(); socket.current = null; return; } let active = true; const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'; const connect = () => { if (!active) return; setLiveState('Connecting…'); const ws = new WebSocket(protocol + '//' + location.host + '/api/live'); socket.current = ws; ws.addEventListener('open', () => { if (active) { setLiveState('Live · changes sync'); if (routeRef.current !== 'tasks') refresh(); } }); ws.addEventListener('message', (event) => { let message = null; try { message = JSON.parse(event.data); } catch {} if (routeRef.current === 'tasks' && message?.workflowId) return; clearTimeout(timer.current); timer.current = setTimeout(refresh, 500); }); ws.addEventListener('close', () => { if (active) { setLiveState('Reconnecting…'); reconnectTimer.current = setTimeout(connect, 1800); } }); }; connect(); return () => { active = false; clearTimeout(timer.current); clearTimeout(reconnectTimer.current); socket.current?.close(); socket.current = null; }; }, [session?.user?.id, refresh]);
   useEffect(() => { const tick = () => setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); tick(); const id = setInterval(tick, 30000); return () => clearInterval(id); }, []);
 
   const act = useCallback(async (action, id, extra) => {
     try {
       if (action === 'navigate') return go(id);
-      if (action === 'hire') { const [catalog, profiles] = await Promise.all([api('/api/policies'), api('/api/solari/profiles').catch(() => [])]); setDialog({ type: 'employee', data: { tools: catalog.tools, profiles } }); return; }
-      if (action === 'edit-employee') { const [employee, catalog, profiles] = await Promise.all([api('/api/employees/' + encodeURIComponent(id)), api('/api/policies'), api('/api/solari/profiles').catch(() => [])]); setDialog({ type: 'employee', data: { employee, tools: catalog.tools, profiles } }); return; }
+      if (action === 'hire' || action === 'compile-spec') return go('hire');
+      if (action === 'edit-employee') return go('employee/'+id+'/edit');
+      if (action === 'open-task') {setTaskToOpen(id);return go('tasks?task='+encodeURIComponent(id));}
+      if (action === 'view-environment' || action === 'view-browser') return setViewer(action === 'view-environment'?{environmentId:id}:{workflowId:id});
+      if (action === 'setup-employee') { const result = await api('/api/employees/' + encodeURIComponent(id) + '/setup', { method: 'POST', body: '{}' }); notify(result.created ? 'Browser profile and employee desktop VM are ready. Sign in to sites through the Solari profile editor before authenticated tasks.' : 'This employee already has an active browser profile and desktop VM.'); refresh(); return; }
       if (action === 'new-task' || action === 'task-for-employee') { const employees = await api('/api/employees'); if (!employees.some((item) => item.state === 'active')) return notify('Deploy an employee before assigning a live task.', true); setDialog({ type: 'task', data: { employees, employeeId: action === 'task-for-employee' ? id : '' } }); return; }
       if (action === 'new-simulation') { const [employees, catalog] = await Promise.all([api('/api/employees'), api('/api/policies')]); setDialog({ type: 'simulation', data: { employees, tools: catalog.tools } }); return; }
       if (action === 'edit-simulation') { const [simulations, catalog] = await Promise.all([api('/api/simulations'), api('/api/policies')]); setDialog({ type: 'simulation', data: { simulation: simulations.find((item) => item.id === id), tools: catalog.tools } }); return; }
@@ -79,9 +123,10 @@ export function App() {
       if (action === 'edit-office-item') return setDialog({ type: extra.kind, data: { item: extra.item } });
       if (action === 'new-environment') { const profiles = await api('/api/solari/profiles').catch(() => []); setDialog({ type: 'environment', data: { profiles } }); return; }
       if (action === 'new-profile') return setDialog({ type: 'profile' });
-      if (action === 'approve') { await api('/api/workflows/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: JSON.stringify({ approved: Boolean(extra) }) }); notify(extra ? 'Action approved and resumed.' : 'Action rejected and stopped.'); refresh(); return; }
-      if (action === 'cancel-task') { await api('/api/workflows/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: '{}' }); notify('Task cancelled.'); refresh(); return; }
+      if (action === 'approve') { const pending = await api('/api/workflows/' + encodeURIComponent(id)); const approvalId = Object.values(pending.input_requests || {})[0]?.approvalId; await api('/api/workflows/' + encodeURIComponent(id) + '/approve', { method: 'POST', body: JSON.stringify({ approved: Boolean(extra), approvalId }) }); notify(extra ? 'Action approved and resumed.' : 'Action rejected and stopped.'); refresh(); return; }
+      if (action === 'cancel-task') { if(!window.confirm('Cancel this task? Completed external actions will remain.'))return; await api('/api/workflows/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: '{}' }); notify('Task cancelled.'); refresh(); return; }
       if (['deploy-employee', 'archive-employee', 'restore-employee', 'pause-employee'].includes(action)) { if (action === 'archive-employee' && !window.confirm('Archive this employee? Their history stays available, and queued work will be cancelled.')) return; const suffix = action.replace('-employee', ''); await api('/api/employees/' + encodeURIComponent(id) + '/' + suffix, { method: 'POST', body: '{}' }); notify(({ deploy: 'Employee deployed.', archive: 'Employee archived.', restore: 'Employee restored as a draft.', pause: 'Employee paused.' })[suffix]); refresh(); return; }
+      if (action === 'preview-document') {const document=await api('/api/documents/'+encodeURIComponent(id));return setDialog({type:'document-preview',data:{document}});}
       if (action === 'delete-document') { if (!window.confirm('Remove this document and its indexed passages?')) return; await api('/api/documents/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); notify('Document removed.'); refresh(); return; }
       if (action === 'prepare-meeting' || action === 'discuss-meeting' || action === 'run-meeting') { const endpoint = ({ 'prepare-meeting': 'prepare', 'discuss-meeting': 'discuss', 'run-meeting': 'run' })[action]; const result = await api('/api/meetings/' + encodeURIComponent(id) + '/' + endpoint, { method: 'POST', body: '{}' }); notify(action === 'prepare-meeting' ? result.briefs.length + ' private brief(s) prepared.' : action === 'discuss-meeting' ? result.generated + ' agent update(s) added.' : result.decisions.length + ' decision(s) recorded.'); refresh(); return; }
       if (action === 'respond-delegation') { const result = await api('/api/messages/' + encodeURIComponent(id) + '/respond', { method: 'POST', body: JSON.stringify({ decision: extra }) }); notify(extra === 'accept' ? 'Delegated task approved and queued.' : 'Delegation declined.'); refresh(); return result; }
@@ -96,11 +141,18 @@ export function App() {
       if (action === 'new-relationship') { const people = (await api('/api/coworkers')).filter((item) => !item.isMember); if (people.length < 2) return notify('Add at least two coworker profiles first.', true); setDialog({ type: 'relationship', data: { people } }); return; }
       if (action === 'new-mcp') { setDialog({ type: 'mcp' }); return; }
       if (action === 'export-events') { const events = await api('/api/events?limit=200'); const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' })); link.download = 'crewos-audit-' + new Date().toISOString().slice(0, 10) + '.json'; link.click(); URL.revokeObjectURL(link.href); return; }
+      if (action === 'retry-job') { await api('/api/jobs/'+encodeURIComponent(id)+'/retry',{method:'POST',body:'{}'}); notify('The operation was queued again.'); refresh(); return; }
+      if (action === 'connect-slack') { location.assign('/api/slack/connect'); return; }
+      if (action === 'configure-slack') { setDialog({type:'slack-channels',data:{channels:id || []}}); return; }
+      if (action === 'link-slack') { await api('/api/slack/link',{method:'POST',body:JSON.stringify({token:id})}); const url=new URL(location.href); url.searchParams.delete('slack_link'); history.replaceState(null,'',url); notify('Slack account linked.'); refresh(); return; }
+      if (action === 'required-probation') { const result=await api('/api/employees/'+encodeURIComponent(id)+'/probation',{method:'POST',body:'{}'}); notify(result.passed ? 'Required probation passed.' : 'Required probation needs review.',!result.passed); refresh(); return; }
+      if (action === 'reconcile-task') { await api('/api/workflows/'+encodeURIComponent(id)+'/reconcile',{method:'POST',body:'{}'}); notify('The Jira operation was verified and the task resumed.'); refresh(); return; }
       if (action === 'connect-jira') { location.assign('/api/integrations/jira/connect'); return; }
       if (action === 'configure-jira-project') { const sites = await api('/api/integrations/jira/sites'); setDialog({ type: 'jira', data: sites }); return; }
+      if (action === 'create-app-profile') { setDialog({ type: 'profile', description: 'This creates a persistent Solari browser profile for ' + id + '. After it is created, sign in to ' + id + ' through the Solari profile editor, then select the profile on the employee and grant browser access.', data: { profileName: id, returnToOffice: true } }); return; }
       if (action === 'new-solari-profile') return setDialog({ type: 'profile' });
       if (action === 'delete-profile') { if (!window.confirm('Delete this saved login from Solari?')) return; await api('/api/solari/profiles/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); notify('Browser profile deleted.'); refresh(); return; }
-      if (action === 'stop-environment') { await api('/api/environments/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); notify('Solari environment stopped.'); refresh(); return; }
+      if (action === 'stop-environment') { if(!window.confirm('Stop this session? Unsaved session changes may be lost.'))return; await api('/api/environments/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); notify('Solari environment stopped.'); refresh(); return; }
       if (action === 'pause-environment' || action === 'resume-environment') { const verb = action === 'pause-environment' ? 'pause' : 'resume'; await api('/api/environments/' + encodeURIComponent(id) + '/' + verb, { method: 'POST', body: '{}' }); notify('Solari environment ' + (verb === 'pause' ? 'paused.' : 'resumed.')); refresh(); return; }
       if (action === 'snapshot-environment') { const name = window.prompt('Snapshot name (optional):'); if (name === null) return; await api('/api/environments/' + encodeURIComponent(id) + '/snapshots', { method: 'POST', body: JSON.stringify(name.trim() ? { name: name.trim() } : {}) }); notify('Environment snapshot saved.'); refresh(); return; }
       if (action === 'revert-environment') { const snapshot = extra; if (!window.confirm('Revert this environment to “' + (snapshot.name || 'Snapshot') + '”? Current state will be replaced.')) return; await api('/api/environments/' + encodeURIComponent(id) + '/revert', { method: 'POST', body: JSON.stringify({ snapshotId: snapshot.snapshotId }) }); notify('Environment reverted to snapshot.'); refresh(); return; }
@@ -115,6 +167,7 @@ export function App() {
   const setOfficeLayout = useCallback((value) => { officeLayout.current = value; }, []);
   async function submitDialog(type, form, activeDialog) {
     setDialogBusy(true);
+    let refreshAfterSubmit = true;
     try {
       const values = formObject(form), data = activeDialog.data || {};
       if (type === 'employee') {
@@ -123,7 +176,8 @@ export function App() {
         const payload = { name: values.name, title: values.title, department: values.department, avatar: values.avatar || '◉', profileId: values.profileId || null, identity: { name: values.name, title: values.title, departmentId: values.department, managerId: current.identity?.managerId, avatarId: values.avatar || '◉' }, mission: values.mission, responsibilities: lines(values.responsibilities), successMetrics: metrics, capabilities: capabilityRows(values.capabilities), tools: selectedTools, policies: lines(values.policies), coworkers: lines(values.coworkers), evaluationPolicy: values.evaluationPolicy };
         payload.provenance = provenanceForEditedFields(current, payload, current.provenance || [{ source: 'Manager input', confidence: 1 }]);
         await api(data.employee ? '/api/employees/' + encodeURIComponent(data.employee.id) + '/spec' : '/api/employees', { method: data.employee ? 'PUT' : 'POST', body: JSON.stringify(payload) }); notify(data.employee ? 'New spec version saved. Run probation again.' : 'Employee draft created. Run probation next.');
-      } else if (type === 'task') { await api('/api/workflows', { method: 'POST', body: JSON.stringify({ employeeId: values.employeeId, goal: values.goal }) }); go('tasks'); notify('Task queued. Its audit trail will update live.'); }
+      } else if (type === 'task') { const created = await api('/api/workflows', { method: 'POST', body: JSON.stringify({ employeeId: values.employeeId, goal: values.goal }) }); setTaskToOpen(created.taskId||created.id); go('tasks'); refreshAfterSubmit = route === 'tasks'; notify('Task queued. Its activity is streaming live.'); }
+      else if (type === 'slack-channels') { await api('/api/slack',{method:'PATCH',body:JSON.stringify({channels:lines(values.channels)})}); notify('Approved Slack channels updated. Invite the bot to these channels.'); }
       else if (type === 'run') { const result = await api('/api/simulations/' + encodeURIComponent(values.simulationId) + '/run', { method: 'POST', body: JSON.stringify({ employeeId: values.employeeId }) }); notify('Simulation ' + (result.passed ? 'passed' : 'needs review') + ' · ' + Math.round(result.score * 100) + '%'); }
       else if (type === 'simulation') {
         const actions = jsonField(values.actionsJson, 'Policy actions', []), rubric = jsonField(values.rubricJson, 'Scoring rubric', []);
@@ -136,7 +190,7 @@ export function App() {
       else if (type === 'memory') { await api('/api/memories', { method: 'POST', body: JSON.stringify(values) }); notify('Memory saved with its source.'); }
       else if (type === 'document') { const file = form.querySelector('input[type=file]').files?.[0]; if (!file) throw new Error('Choose a document first.'); if (file.size > 7.5 * 1024 * 1024) throw new Error('Document must be 7.5 MB or smaller.'); const contentBase64 = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1]); reader.onerror = () => reject(new Error('Could not read the document.')); reader.readAsDataURL(file); }); const result = await api('/api/documents', { method: 'POST', body: JSON.stringify({ filename: file.name, contentBase64 }) }); notify(result.passages + ' passages indexed from ' + result.filename + '.'); }
       else if (type === 'coworker') { const coworker = data.coworker; await api(coworker ? '/api/coworkers/' + encodeURIComponent(coworker.id) : '/api/coworkers', { method: coworker ? 'PATCH' : 'POST', body: JSON.stringify({ name: values.name, role: values.role, expertise: lines(values.expertise), summary: values.summary }) }); notify(coworker ? 'Coworker profile updated.' : 'Coworker profile added.'); }
-      else if (type === 'invite') { const result = await api('/api/members/invite', { method: 'POST', body: JSON.stringify({ email: values.email, role: values.role }) }); await navigator.clipboard.writeText(result.inviteUrl).catch(() => {}); notify('Invitation created and link copied: ' + result.inviteUrl); }
+      else if (type === 'invite') { const result = await api('/api/members/invite', { method: 'POST', body: JSON.stringify({ email: values.email, role: values.role }) }); setDialog({type:'invite-result',data:{inviteUrl:result.inviteUrl,email:values.email}});notify('Invitation created.');refresh();return; }
       else if (type === 'integration') { await api('/api/integrations/' + encodeURIComponent(data.provider), { method: 'PUT', body: JSON.stringify({ secret: values.secret }) }); notify(pretty(data.provider) + ' connected.'); }
       else if (type === 'policy') { await api('/api/policies', { method: 'POST', body: JSON.stringify({ name: values.name, tool: values.tool, effect: values.effect, condition: jsonField(values.condition, 'Condition', {}) }) }); notify('Policy rule saved.'); }
       else if (type === 'room' || type === 'desk') {
@@ -144,40 +198,43 @@ export function App() {
         const index = items.findIndex((entry) => entry.id === item.id); if (index < 0) items.push(item); else items[index] = item;
         await api('/api/office/layout', { method: 'PUT', body: JSON.stringify({ rooms: type === 'room' ? items : office.rooms, desks: type === 'desk' ? items : office.desks }) }); notify('Office ' + type + ' saved.');
       } else if (type === 'environment') { await api('/api/environments', { method: 'POST', body: JSON.stringify({ kind: values.kind, label: values.label, profileId: values.profileId || null }) }); notify('Solari environment started.'); }
-      else if (type === 'profile') { const result = await api('/api/solari/profiles', { method: 'POST', body: JSON.stringify({ name: values.name }) }); notify(result.name + ' created.'); }
+      else if (type === 'profile') { const result = await api('/api/solari/profiles', { method: 'POST', body: JSON.stringify({ name: values.name }) }); notify(data.returnToOffice ? result.name + ' profile created. Sign in through the Solari profile editor, then select it on an employee.' : result.name + ' created.'); if (data.returnToOffice) go('office'); }
       else if (type === 'message') { const messageType = values.messageType || 'message'; await api('/api/messages', { method: 'POST', body: JSON.stringify({ type: messageType, fromEmployeeId: values.fromEmployeeId || null, toEmployeeId: values.toEmployeeId || null, meetingId: data.meetingId || null, body: values.body, requestedGoal: values.requestedGoal || undefined, evidenceIds: String(values.evidenceIds || '').split(',').map((item) => item.trim()).filter(Boolean) }) }); notify(messageType === 'delegation_request' ? 'Delegation request added for manager review.' : 'Message recorded.'); }
-      else if (type === 'approval') { const approved = values.approved === 'true', requests = data.workflow?.input_requests || {}, request = Object.values(requests).find((item) => item?.method === 'mcp.tasks/update'), mcpResponses = {}; if (approved && request) { for (const key of Object.keys(request.params?.inputRequests || {})) { const response = jsonField(values['mcpResponse_' + key], 'MCP response for ' + key, null); if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error('MCP response for ' + key + ' must be a JSON object.'); mcpResponses[key] = response; } } await api('/api/workflows/' + encodeURIComponent(data.workflow.id) + '/approve', { method: 'POST', body: JSON.stringify({ approved, note: values.note, ...(request && approved ? { mcpResponses } : {}) }) }); notify(approved ? 'Action approved and resumed.' : 'Action rejected and stopped.'); }
+      else if (type === 'approval') { const approved = values.approved === 'true', requests = data.workflow?.input_requests || {}, request = Object.values(requests).find((item) => item?.method === 'mcp.tasks/update'), mcpResponses = {}; if (approved && request) { for (const key of Object.keys(request.params?.inputRequests || {})) { const response = jsonField(values['mcpResponse_' + key], 'MCP response for ' + key, null); if (!response || typeof response !== 'object' || Array.isArray(response)) throw new Error('MCP response for ' + key + ' must be a JSON object.'); mcpResponses[key] = response; } } await api('/api/workflows/' + encodeURIComponent(data.workflow.id) + '/approve', { method: 'POST', body: JSON.stringify({ approved, approvalId:Object.values(requests)[0]?.approvalId, note: values.note, ...(request && approved ? { mcpResponses } : {}) }) }); notify(approved ? 'Action approved and resumed.' : 'Action rejected and stopped.'); }
       else if (type === 'org') { await api('/api/org', { method: 'PATCH', body: JSON.stringify({ name: values.name }) }); await updateSession(); notify('Workspace settings saved.'); }
       else if (type === 'mcp') { await api('/api/mcp-connections', { method: 'POST', body: JSON.stringify({ name: values.name, endpoint: values.endpoint, token: values.token || undefined }) }); notify('MCP server connected.'); }
       else if (type === 'relationship') { const local = values.lastInteractionAt ? new Date(values.lastInteractionAt).toISOString() : null; await api('/api/coworker-relationships', { method: 'POST', body: JSON.stringify({ fromCoworkerId: values.fromCoworkerId, toCoworkerId: values.toCoworkerId, lastInteractionSummary: values.lastInteractionSummary, lastInteractionAt: local }) }); notify('Coworker relationship added.'); }
       else if (type === 'compile') { const result = await api('/api/specs/compile', { method: 'POST', body: JSON.stringify({ title: values.title, department: values.department, name: values.name, notes: values.notes, documentIds: new FormData(form).getAll('documentIds') }) }); const [catalog, profiles] = await Promise.all([api('/api/policies'), api('/api/solari/profiles').catch(() => [])]); setDialog({ type: 'employee', description: 'Documents are evidence. Review the draft, choose tool grants, and save the EmployeeSpec.', data: { specDraft: result.draft, toolSuggestions: result.toolSuggestions, tools: catalog.tools, profiles } }); setDialogBusy(false); return; }
       else if (type === 'jira') { if (!values.cloudId || !values.projectKey) throw new Error('Choose an authorized Jira site and project.'); await api('/api/integrations/jira/config', { method: 'PUT', body: JSON.stringify({ cloudId: values.cloudId, projectKey: values.projectKey, issueType: values.issueType || 'Task' }) }); notify('Jira project selected.'); }
-      setDialog(null); refresh();
-    } catch (error) { notify(error.message, true); }
+      setDialog(current=>current===activeDialog?null:current); if (refreshAfterSubmit) refresh();
+    } catch (error) { throw error; }
     finally { setDialogBusy(false); }
   }
 
-  async function changeOrganization(organizationId) { try { await api('/api/org/switch', { method: 'POST', body: JSON.stringify({ organizationId }) }); await updateSession(); notify('Workspace switched.'); } catch (error) { notify(error.message, true); } }
-  async function logout() { if (authProvider === 'neon') await neonAuth('sign-out').catch(() => {}); await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); socket.current?.close(); setSession(null); setData(null); }
+  async function changeOrganization(organizationId) { if(!confirmNavigation())return;try { await api('/api/org/switch', { method: 'POST', body: JSON.stringify({ organizationId }) }); await updateSession(); notify('Workspace switched.'); } catch (error) { notify(error.message, true); } }
+  async function logout() { if(!confirmNavigation())return;if (authProvider === 'neon') await neonAuth('sign-out').catch(() => {}); await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); socket.current?.close(); setSession(null); setData(null); }
   function retryStartup() { setError(''); setSessionLoading(true); setBootstrapAttempt((attempt) => attempt + 1); }
 
   let page = null;
   if (data) {
     if (route === 'overview') page = <Overview data={data} session={session} actions={act} refresh={refresh}/>;
     else if (route === 'employees') page = <EmployeesPage employees={data} session={session} actions={act}/>;
+    else if (route === 'setup') page = isManager(session)?<SetupPage data={data} session={session} actions={act}/>:<Empty title="Manager access required">A manager can complete workspace setup.</Empty>;
+    else if (route === 'hire' || route.endsWith('/edit')) page = isManager(session)?<EmployeeEditor key={route} data={data} actions={act} notify={notify} onSaved={id=>{go('employee/'+id);refresh();}}/>:<Empty title="Manager access required">Ask a workspace manager to edit employee roles.</Empty>;
     else if (route.startsWith('employee/')) page = <EmployeeDetail employee={data} session={session} actions={act}/>;
-    else if (route === 'tasks') page = <TasksPage data={data} session={session} actions={act}/>;
+    else if (route === 'tasks') page = <TasksPage data={data} session={session} actions={act} initialTaskId={taskToOpen} onInitialTaskOpened={consumeTaskToOpen} onWorkflowUpdate={syncWorkflowSnapshot}/>;
     else if (route === 'probation') page = <ProbationPage data={data} session={session} actions={act}/>;
     else if (route === 'memory') page = <MemoryPage data={data} session={session} actions={act} notify={notify}/>;
     else if (route === 'coworkers') page = <CoworkersPage data={data} session={session} actions={act}/>;
     else if (route === 'meetings') page = <MeetingsPage meetings={data} session={session} actions={act}/>;
     else if (route.startsWith('meeting/')) page = <MeetingDetail meeting={data} session={session} actions={act}/>;
     else if (route === 'office') page = <OfficePage data={data} session={session} actions={act} notify={notify} onEdit={onEditOffice} onError={onCanvasError} onOfficeModel={setOfficeLayout}/>;
+    else if (route === 'integrations') page = <IntegrationsPage data={data} session={session} actions={act}/>;
     else if (route === 'reports') page = <ReportsPage data={data} session={session} actions={act}/>;
     else if (route === 'settings') page = <SettingsPage data={data} session={session} actions={act} notify={notify} refresh={refresh} updateSession={updateSession}/>;
   }
   if (sessionLoading) return <main className="boot-screen" role="status" aria-live="polite"><div className="boot-mark" aria-hidden="true">C<span>•</span></div><p>Connecting to your workspace…</p><div className="boot-progress" aria-hidden="true"/></main>;
-  if (error && !session) return <main className="boot-failure"><section className="boot-failure-card" role="alert"><div className="boot-mark" aria-hidden="true">C<span>•</span></div><div className="eyebrow">CONNECTION ISSUE</div><h1>Couldn’t reach CrewOS</h1><p>{error}</p><Button kind="btn-primary" onClick={retryStartup}>Retry connection</Button></section></main>;
-  if (!session?.user || invite) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast}/></>;
-  return <><AppShell session={session} route={route} go={go} actions={act} clock={clock} refresh={refresh} onOrgChange={changeOrganization} onLogout={logout} liveState={liveState}>{loading ? <div className="loading-line"/> : error ? <div className="panel"><Empty icon="!" title="Could not load this view">{error} <Button onClick={() => { setError(''); refresh(); }}>Try again</Button></Empty></div> : page}</AppShell><Dialog dialog={dialog} session={session} onClose={() => setDialog(null)} onSubmit={submitDialog} busy={dialogBusy}/><Toast toast={toast}/></>;
+  if (error && !session) return <main className="boot-failure"><section className="boot-failure-card" role="alert"><div className="boot-mark" aria-hidden="true">C<span>•</span></div><h1>Couldn’t reach CrewOS</h1><p>{error}</p><Button kind="btn-primary" onClick={retryStartup}>Retry connection</Button></section></main>;
+  if (!session?.user || invite) return <><AuthView invite={invite} signedIn={session?.user} authProvider={authProvider} onComplete={updateSession} notify={notify}/><Toast toast={toast} onClose={()=>setToast(null)}/></>;
+  return <><AppShell session={session} route={route} go={go} actions={act} clock={clock} refresh={refresh} theme={theme} onToggleTheme={toggleTheme} onOrgChange={changeOrganization} onLogout={logout} liveState={liveState}>{loading || loadedRoute.current!==route+'|'+session.organization.id ? <div className="loading-line" role="status" aria-label="Loading page"/> : error ? <div className="panel"><Empty icon="!" title="Could not load this view">{error} <Button onClick={() => { setError(''); refresh(); }}>Try again</Button></Empty></div> : <Suspense key={route+session.organization.id} fallback={<div className="loading-line" role="status" aria-label="Loading page"/>}>{page}</Suspense>}</AppShell><LiveViewer viewer={viewer} onClose={()=>setViewer(null)}/><OperationsTray/><Dialog dialog={dialog} session={session} onClose={() => setDialog(null)} onSubmit={submitDialog} busy={dialogBusy}/><Toast toast={toast} onClose={()=>setToast(null)}/></>;
 }

@@ -1,1 +1,1 @@
-export { loadMcpPostconditionVerifier } from '../build/mcp-verifier.js';
+export { loadMcpPostconditionVerifier } from '../build/integrations/mcp-verifier.js';

@@ -18,6 +18,11 @@ const migrationVersions = [
   'meeting-worker-leases',
   'structured-agent-delegation',
   'openrouter-provider-migration',
+  'remove-default-per-call-approvals',
+  'workflow-runtime-version',
+  'workflow-final-snapshots',
+  'employee-runtime-setups',
+  'private-pilot-durability',
 ];
 
 function initializeDatabase(filename) {
@@ -86,6 +91,8 @@ test('fresh startup records ordered migrations and reruns without changing histo
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_users_auth_user_id'").get());
     assert.ok(database.prepare('PRAGMA table_info(users)').all().some((row) => row.name === 'auth_user_id'));
     assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='signup_intents'").get());
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='workflow_snapshots'").get());
+    assert.ok(database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='employee_runtime_setups'").get());
     assert.deepEqual(new Set(database.prepare('PRAGMA table_info(agent_messages)').all().map((row) => row.name)), new Set([
       'id', 'org_id', 'meeting_id', 'from_employee_id', 'to_employee_id', 'body', 'evidence_ids', 'kind', 'type', 'delegation_goal', 'delegation_status', 'workflow_id', 'created_at',
     ]));
@@ -106,7 +113,7 @@ test('legacy OpenAI keys are preserved but marked for replacement by an OpenRout
     database.prepare('INSERT INTO organizations(id,name,created_at) VALUES(?,?,?)').run('org_key_migration', 'Key migration', timestamp);
     database.prepare('INSERT INTO integrations(id,org_id,provider,display_name,secret_ciphertext,config,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
       .run('int_old_openai', 'org_key_migration', 'openai', 'OpenAI', 'encrypted-secret-preserved', '{}', 'connected', timestamp, timestamp);
-    database.prepare('DELETE FROM schema_migrations WHERE version=10').run();
+    database.prepare('DELETE FROM schema_migrations WHERE version>=10').run();
     database.close();
 
     const migrated = initializeDatabase(filename);
@@ -116,6 +123,49 @@ test('legacy OpenAI keys are preserved but marked for replacement by an OpenRout
       provider: 'openrouter', display_name: 'OpenRouter', secret_ciphertext: 'encrypted-secret-preserved', status: 'reconnect',
     });
     upgraded.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('terminal workflow snapshots preserve tool runs and events while redacting credentials', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'solari-workflow-snapshot-'));
+  const filename = join(directory, 'snapshot.sqlite');
+  try {
+    createLegacyDatabase(filename);
+    const initialized = initializeDatabase(filename);
+    assert.equal(initialized.status, 0, initialized.stderr);
+    const database = new DatabaseSync(filename);
+    database.prepare('UPDATE workflows SET result=?,finished_at=? WHERE id=?').run(
+      JSON.stringify({ answer: 'Research is complete.', sources: [{ url: 'https://example.test' }] }),
+      '2026-01-01T00:01:00.000Z', 'wf_legacy',
+    );
+    database.prepare('INSERT INTO tool_runs(id,org_id,workflow_id,step_index,tool,input,output,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run('tool_legacy', 'org_legacy', 'wf_legacy', 0, 'solari.browser.open', JSON.stringify({ url: 'https://example.test', access_token: 'do-not-store' }), JSON.stringify({ title: 'Example' }), 'completed', '2026-01-01T00:00:30.000Z');
+    database.prepare('INSERT INTO events(id,org_id,workflow_id,employee_id,actor_id,kind,detail,created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run('event_legacy', 'org_legacy', 'wf_legacy', 'emp_legacy', null, 'verifier.passed', JSON.stringify({ verified: true }), '2026-01-01T00:00:45.000Z');
+    database.close();
+
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { closeDatabase } from './backend/lib/db.mjs';
+      import { persistWorkflowSnapshot, getWorkflowSnapshot } from './backend/workflows/snapshot-store.mjs';
+      await persistWorkflowSnapshot('org_legacy', 'wf_legacy');
+      console.log(JSON.stringify(await getWorkflowSnapshot('org_legacy', 'wf_legacy')));
+      await closeDatabase();
+    `], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, DATABASE_FILE: filename, DATABASE_URL: '', NODE_ENV: 'test' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const saved = JSON.parse(result.stdout);
+    assert.equal(saved.version, 1);
+    assert.equal(saved.trace.workflow.status, 'completed');
+    assert.equal(saved.trace.workflow.result.answer, 'Research is complete.');
+    assert.equal(saved.trace.toolRuns.length, 1);
+    assert.equal(saved.trace.toolRuns[0].tool, 'solari.browser.open');
+    assert.equal(saved.trace.toolRuns[0].input.access_token, '[redacted]');
+    assert.equal(saved.trace.events[0].kind, 'verifier.passed');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -164,6 +214,8 @@ test('legacy SQLite schema upgrades columns and snapshots existing simulation ru
     assert.ok(columns('employees').includes('profile_id'));
     assert.ok(columns('workflows').includes('worker_id'));
     assert.ok(columns('workflows').includes('lease_expires_at'));
+    assert.ok(columns('workflows').includes('runtime_version'));
+    assert.equal(database.prepare('SELECT runtime_version FROM workflows WHERE id=?').get('wf_legacy').runtime_version, 'legacy');
     assert.ok(columns('meetings').includes('meeting_worker_id'));
     assert.ok(columns('meetings').includes('meeting_lease_expires_at'));
     assert.ok(columns('agent_messages').includes('type'));

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
-import { mountOfficeCanvas } from './canvas.js';
+
+const KonvaOfficeScene = lazy(() => import('./KonvaOfficeScene.jsx').then(({ KonvaOfficeScene: Scene }) => ({ default: Scene })));
 
 export function LiveOffice({ office, manager, onEmployee, onError, notify, onEdit, onModel }) {
-  const canvas = useRef(null), controller = useRef(null), previous = useRef(new Map());
+  const scene = useRef(null);
   const [coffeeBreak, setCoffeeBreak] = useState(null);
   const updateCoffeeBreak = useCallback((state) => setCoffeeBreak(state.active ? state : null), []);
   const officeModel = useMemo(() => {
@@ -32,39 +33,29 @@ export function LiveOffice({ office, manager, onEmployee, onError, notify, onEdi
     return { ...office, rooms, desks, employees, employeePositions, deskAssignments: assigned };
   }, [office]);
   useEffect(() => {
-    const node = canvas.current; if (!node) return;
-    const current = new Map(officeModel.employeePositions);
     onModel(officeModel);
-    controller.current = mountOfficeCanvas(node, officeModel, { manager, previousPositions: previous.current,
-      onCoffeeBreakChange: updateCoffeeBreak,
-      onActivate: (hit) => hit.type === 'employee' ? onEmployee(hit.id) : manager && onEdit(hit.type, hit.item),
-      onMoveEmployee: async (id, x, y) => {
-        await api('/api/office/employees/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ x, y }) });
-        const old = officeModel.employees.find((person) => person.id === id); if (old) Object.assign(old, { x, y });
-        notify('Desk position saved.');
-      }, onError });
-    previous.current = current;
-    return () => { controller.current?.destroy(); controller.current = null; };
-  }, [officeModel, manager, onEmployee, onEdit, onError, notify, onModel, updateCoffeeBreak]);
+  }, [officeModel, onModel]);
+  const onLayoutChange=useCallback(layout=>onModel({...officeModel,...layout}),[officeModel,onModel]);
   const employees = office.employees || [];
   const available = employees.some((person) => !['meeting', 'paused', 'draft', 'probation', 'walking'].includes(person.activity || person.state));
   const working = employees.filter((person) => ['working', 'active'].includes(person.activity || person.state)).length;
   const phases = { walking: 'Walking to the coffee machine', brewing: 'Making a fresh cup', drinking: 'Taking a coffee break', returning: 'Heading back to work' };
-  const label = (office.rooms || []).length + ' rooms, ' + (office.desks || []).length + ' desks, ' + employees.length + ' employees.';
   function beginCoffeeBreak() {
-    if (!controller.current?.startCoffeeBreak()) notify('No teammate is available for a coffee break right now.');
+    if (!scene.current?.startCoffeeBreak()) notify('No teammate is available for a coffee break right now.');
   }
   return <>
-    <div className="office-map-toolbar">
-      <div className="office-map-presence"><span className="office-live-pip"/><div><b>Office is live</b><small>{working} working · {employees.length} teammates</small></div></div>
-      <button className="btn btn-primary coffee-break-button" type="button" onClick={beginCoffeeBreak} disabled={!available || coffeeBreak?.active} aria-label="Send an available teammate for a coffee break">
-        <span aria-hidden="true">☕</span>{coffeeBreak?.active ? 'Break in progress' : 'Coffee break'}
-      </button>
-    </div>
-    {coffeeBreak?.active && <div className="coffee-break-status" role="status" aria-live="polite"><span className="coffee-status-dot"/>{coffeeBreak.employeeName} · {phases[coffeeBreak.phase] || 'On a coffee break'}</div>}
     <div id="office-map" className={'office-preview office-map ' + (manager ? 'editable' : '')}>
-      <canvas ref={canvas} id="office-canvas" className="office-canvas" role="img" aria-label={'Illustrated office floor map with a coffee machine and team meeting table. ' + label} aria-describedby="office-directory-hint" tabIndex="0"/>
+      <Suspense fallback={<div className="office-konva-loading" role="status">Loading office map…</div>}>
+        <KonvaOfficeScene ref={scene} office={officeModel} manager={manager} onLayoutChange={onLayoutChange}
+          onCoffeeBreakChange={updateCoffeeBreak}
+          onActivate={(hit) => hit.type === 'employee' ? onEmployee(hit.id) : manager && onEdit(hit.type, hit.item)}
+          onMoveEmployee={async (id, x, y) => {
+            await api('/api/office/employees/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ x, y }) });
+            const old = officeModel.employees.find((person) => person.id === id); if (old) Object.assign(old, { x, y });
+            notify('Desk position saved.');
+          }} onError={onError}/>
+      </Suspense>
     </div>
-    <div className="map-legend" aria-label="Worker status legend"><span className="legend-item"><i className="legend-dot green"/>Working</span><span className="legend-item"><i className="legend-dot walking"/>Walking</span><span className="legend-item"><i className="legend-dot orange"/>Waiting</span><span className="legend-item"><i className="legend-dot blue"/>Meeting</span><span className="legend-item"><i className="legend-dot"/>Idle / draft</span></div>
+    <p className="field-hint office-map-caption">Activity labels reflect workspace records. The Team view provides the same information as a list.</p>
   </>;
 }

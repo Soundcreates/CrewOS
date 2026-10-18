@@ -1,1 +1,1 @@
-export { describeImage, embed, llmJson, transcribeAudio } from '../build/ai.js';
+export { describeImage, embed, llmJson, transcribeAudio } from '../build/services/ai.js';

@@ -1,3 +1,4 @@
+import { pilotSchema, pilotColumns } from './pilot-schema.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -10,6 +11,7 @@ import { postgresSql, sqliteSql } from './sql-dialect.mjs';
 const databaseUrl = process.env.DATABASE_URL?.trim();
 export const neonAuthBaseUrl = process.env.NEON_AUTH_BASE_URL?.trim() || '';
 const filename = resolve(process.env.DATABASE_FILE || './data/crewos.sqlite');
+export const databaseFile = filename;
 if (process.env.NODE_ENV === 'production' && !databaseUrl) {
   throw new Error('DATABASE_URL is required in production; SQLite is for local development.');
 }
@@ -24,15 +26,17 @@ if (databaseUrl && neonAuthBaseUrl) validateNeonBranchPair(databaseUrl, neonAuth
 if (!databaseUrl) mkdirSync(dirname(filename), { recursive: true });
 export const db = databaseUrl ? null : new DatabaseSync(filename);
 if (db) db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
-const pool = databaseUrl ? new pg.Pool({
+export const postgresPool = databaseUrl ? new pg.Pool({
   connectionString: databaseUrl,
   max: Math.max(1, Math.min(32, Math.trunc(Number(process.env.DATABASE_POOL_MAX) || 10))),
   connectionTimeoutMillis: 10000,
   idleTimeoutMillis: 30000,
 }) : null;
+export const databaseDialect = databaseUrl ? 'postgres' : 'sqlite';
 pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, Number);
 const postgresTransactions = new AsyncLocalStorage();
+const transactionCallbacks = new AsyncLocalStorage();
 const sqliteTransactions = new AsyncLocalStorage();
 let sqliteQueue = Promise.resolve();
 
@@ -84,7 +88,7 @@ CREATE TABLE IF NOT EXISTS policies (
 CREATE TABLE IF NOT EXISTS workflows (
   id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
   employee_id TEXT NOT NULL REFERENCES employees(id), created_by TEXT NOT NULL REFERENCES users(id),
-  goal TEXT NOT NULL, status TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '[]', step_index INTEGER NOT NULL DEFAULT 0,
+  goal TEXT NOT NULL, status TEXT NOT NULL, runtime_version TEXT NOT NULL DEFAULT 'legacy', plan TEXT NOT NULL DEFAULT '[]', step_index INTEGER NOT NULL DEFAULT 0,
   result TEXT, error TEXT, input_requests TEXT NOT NULL DEFAULT '{}', input_responses TEXT NOT NULL DEFAULT '{}',
   started_at TEXT, finished_at TEXT, worker_id TEXT, lease_expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -440,6 +444,70 @@ const migrations = [
       (name='Review work item deletion' AND tool='jira.delete_issue')
     )`),
   },
+  {
+    version: 12,
+    name: 'workflow-runtime-version',
+    sqlite: () => {
+      if (!db.prepare('PRAGMA table_info(workflows)').all().some((row) => row.name === 'runtime_version')) {
+        db.exec("ALTER TABLE workflows ADD COLUMN runtime_version TEXT NOT NULL DEFAULT 'legacy'");
+      }
+    },
+    postgres: (client) => client.query("ALTER TABLE workflows ADD COLUMN IF NOT EXISTS runtime_version TEXT NOT NULL DEFAULT 'legacy'"),
+  },
+  {
+    version: 13,
+    name: 'workflow-final-snapshots',
+    sqlite: () => db.exec(`CREATE TABLE IF NOT EXISTS workflow_snapshots (
+      workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+      org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      schema_version INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    ); CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_org_updated ON workflow_snapshots(org_id,updated_at DESC);`),
+    postgres: async (client) => {
+      await client.query(`CREATE TABLE IF NOT EXISTS workflow_snapshots (
+        workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+        org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        schema_version INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`);
+      await client.query('CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_org_updated ON workflow_snapshots(org_id,updated_at DESC)');
+    },
+  },
+  {
+    version: 14,
+    name: 'employee-runtime-setups',
+    sqlite: () => db.exec(`CREATE TABLE IF NOT EXISTS employee_runtime_setups (
+      employee_id TEXT PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+      org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      browser_profile_id TEXT REFERENCES solari_profiles(id) ON DELETE SET NULL,
+      desktop_environment_id TEXT REFERENCES environments(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'provisioning', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    ); CREATE INDEX IF NOT EXISTS idx_employee_runtime_setup_org ON employee_runtime_setups(org_id,status,updated_at DESC);`),
+    postgres: async (client) => {
+      await client.query(`CREATE TABLE IF NOT EXISTS employee_runtime_setups (
+        employee_id TEXT PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+        org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        browser_profile_id TEXT REFERENCES solari_profiles(id) ON DELETE SET NULL,
+        desktop_environment_id TEXT REFERENCES environments(id) ON DELETE SET NULL,
+        status TEXT NOT NULL DEFAULT 'provisioning', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      )`);
+      await client.query('CREATE INDEX IF NOT EXISTS idx_employee_runtime_setup_org ON employee_runtime_setups(org_id,status,updated_at DESC)');
+    },
+  },
+  {
+    version: 15,
+    name: 'private-pilot-durability',
+    sqlite: () => {
+      for (const [table,column,declaration] of pilotColumns) {
+        if (!db.prepare(`PRAGMA table_info(${table})`).all().some(row => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${declaration}`);
+      }
+      db.exec(pilotSchema);
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_idempotency ON workflows(org_id,idempotency_key) WHERE idempotency_key IS NOT NULL');
+    },
+    postgres: async (client) => {
+      for (const [table,column,declaration] of pilotColumns) await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${declaration}`);
+      await client.query(pilotSchema);
+      await client.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_idempotency ON workflows(org_id,idempotency_key) WHERE idempotency_key IS NOT NULL');
+    },
+  },
 ];
 
 function validateMigrationHistory(rows) {
@@ -476,7 +544,7 @@ function migrateSqlite() {
 }
 
 async function migratePostgres() {
-  const client = await pool.connect();
+  const client = await postgresPool.connect();
   const lockId = 742311231;
   try {
     while (true) {
@@ -511,28 +579,41 @@ export const now = () => new Date().toISOString();
 export const id = (prefix = 'id') => `${prefix}_${randomUUID().replaceAll('-', '')}`;
 
 async function postgresQuery(sql, params) {
-  const executor = postgresTransactions.getStore() || pool;
+  const executor = postgresTransactions.getStore() || postgresPool;
   return executor.query(postgresSql(sql), params);
 }
 
 export async function get(sql, ...params) {
-  if (pool) return (await postgresQuery(sql, params)).rows[0];
+  if (postgresPool) return (await postgresQuery(sql, params)).rows[0];
   return withSqliteQueue(() => db.prepare(sqliteSql(sql)).get(...params));
 }
 export async function all(sql, ...params) {
-  if (pool) return (await postgresQuery(sql, params)).rows;
+  if (postgresPool) return (await postgresQuery(sql, params)).rows;
   return withSqliteQueue(() => db.prepare(sqliteSql(sql)).all(...params));
 }
 export async function run(sql, ...params) {
-  if (pool) {
+  if (postgresPool) {
     const result = await postgresQuery(sql, params);
     return { changes: result.rowCount ?? 0 };
   }
   return withSqliteQueue(() => db.prepare(sqliteSql(sql)).run(...params));
 }
+export function afterCommit(callback) {
+  const callbacks = transactionCallbacks.getStore();
+  if (callbacks) callbacks.push(callback); else callback();
+}
+
 export async function transaction(fn) {
-  if (pool) {
-    const client = await pool.connect();
+  if (postgresTransactions.getStore() || sqliteTransactions.getStore()) return fn();
+  const callbacks=[];
+  const value = await transactionCallbacks.run(callbacks, () => transactionBody(fn));
+  for (const callback of callbacks) callback();
+  return value;
+}
+
+async function transactionBody(fn) {
+  if (postgresPool) {
+    const client = await postgresPool.connect();
     try {
       await client.query('BEGIN');
       const result = await postgresTransactions.run(client, fn);
@@ -556,14 +637,14 @@ export async function transaction(fn) {
   }));
 }
 export async function lockOrganization(orgId) {
-  if (pool) return (await postgresQuery('SELECT id FROM organizations WHERE id=? FOR UPDATE', [orgId])).rows[0];
+  if (postgresPool) return (await postgresQuery('SELECT id FROM organizations WHERE id=? FOR UPDATE', [orgId])).rows[0];
   return get('SELECT id FROM organizations WHERE id=?', orgId);
 }
 export async function lockEmployee(orgId, employeeId) {
-  if (pool) return (await postgresQuery('SELECT id FROM employees WHERE org_id=? AND id=? FOR UPDATE', [orgId, employeeId])).rows[0];
+  if (postgresPool) return (await postgresQuery('SELECT id FROM employees WHERE org_id=? AND id=? FOR UPDATE', [orgId, employeeId])).rows[0];
   return get('SELECT id FROM employees WHERE org_id=? AND id=?', orgId, employeeId);
 }
 export async function closeDatabase() {
-  if (pool) await pool.end();
+  if (postgresPool) await postgresPool.end();
   else db.close();
 }

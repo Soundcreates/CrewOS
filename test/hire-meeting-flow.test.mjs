@@ -36,10 +36,13 @@ after(async () => {
 
 function mockResponse() {
   const headers = new Map();
+  const listeners = new Map();
   return {
     headersSent: false,
     statusCode: 0,
     body: '',
+    destroyed: false,
+    writableEnded: false,
     setHeader(name, value) { headers.set(String(name).toLowerCase(), value); },
     getHeader(name) { return headers.get(String(name).toLowerCase()); },
     writeHead(status, values = {}) {
@@ -49,6 +52,9 @@ function mockResponse() {
       return this;
     },
     end(body = '') { this.body = String(body); this.headersSent = true; },
+    write(chunk) { this.body += String(chunk); this.headersSent = true; return true; },
+    on(event, listener) { listeners.set(event, [...(listeners.get(event) || []), listener]); return this; },
+    emit(event) { for (const listener of listeners.get(event) || []) listener(); return true; },
     destroy() { this.destroyed = true; },
     json() { return this.body ? JSON.parse(this.body) : null; },
   };
@@ -369,21 +375,47 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
   assert.equal(recordedDelegation.delegationGoal, 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.');
   assert.equal(recordedDelegation.content, 'Please process the approved case and record the outcome.');
   assert.deepEqual(recordedDelegation.evidenceIds, [delegationEvidence.id]);
-  const acceptedDelegation = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
-  assert.equal(acceptedDelegation.statusCode, 202, acceptedDelegation.body);
-  assert.equal(acceptedDelegation.json().status, 'accepted');
-  assert.equal(acceptedDelegation.json().employeeId, employees[1].id);
-  const linkedDelegation = (await request('GET', '/api/messages', { cookie: ownerCookie })).json().find((item) => item.id === delegation.json().id);
-  assert.equal(linkedDelegation.workflowId, acceptedDelegation.json().workflowId);
-  assert.equal(linkedDelegation.delegationStatus, 'accepted');
-  const delegatedWorkflow = await request('GET', `/api/workflows/${acceptedDelegation.json().workflowId}`, { cookie: ownerCookie });
-  assert.equal(delegatedWorkflow.statusCode, 200, delegatedWorkflow.body);
-  assert.equal(delegatedWorkflow.json().employee_id, employees[1].id);
-  assert.equal(delegatedWorkflow.json().goal, 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.');
-  const delegatedCompletion = await waitForWorkflow(ownerCookie, acceptedDelegation.json().workflowId);
-  assert.equal(delegatedCompletion.status, 'completed', delegatedCompletion.error || JSON.stringify(delegatedCompletion));
-  assert.equal(delegatedCompletion.result.verified, true);
-  assert.equal(delegatedCompletion.plan[0].tool, 'payments.refund');
+  const priorDelegationFetch = globalThis.fetch;
+  const priorDelegationKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'offline-delegation-workflow-key';
+  globalThis.fetch = async (input, options = {}) => {
+    const endpoint = String(input);
+    if (endpoint.endsWith('/embeddings')) return new Response(JSON.stringify({ data: [{ embedding: Array(1536).fill(0) }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    assert.equal(endpoint, 'https://openrouter.ai/api/v1/chat/completions');
+    const payload = JSON.parse(options.body);
+    const message = payload.messages.some((item) => item.role === 'tool')
+      ? { content: 'The approved simulated refund was recorded and verified.' }
+      : {
+        content: '',
+        tool_calls: [{ id: 'delegation_refund', type: 'function', function: {
+          name: payload.tools.find((item) => item.function.description.includes('simulated customer refund')).function.name,
+          arguments: JSON.stringify({ amount: 500, currency: 'USD', caseId: 'DELEGATED-500' }),
+        } }],
+      };
+    return new Response(JSON.stringify({ model: 'offline-delegation-model', choices: [{ message }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  let acceptedDelegation, delegatedCompletion;
+  try {
+    acceptedDelegation = await request('POST', `/api/messages/${delegation.json().id}/respond`, { cookie: ownerCookie, body: { decision: 'accept' } });
+    assert.equal(acceptedDelegation.statusCode, 202, acceptedDelegation.body);
+    assert.equal(acceptedDelegation.json().status, 'accepted');
+    assert.equal(acceptedDelegation.json().employeeId, employees[1].id);
+    const linkedDelegation = (await request('GET', '/api/messages', { cookie: ownerCookie })).json().find((item) => item.id === delegation.json().id);
+    assert.equal(linkedDelegation.workflowId, acceptedDelegation.json().workflowId);
+    assert.equal(linkedDelegation.delegationStatus, 'accepted');
+    const delegatedWorkflow = await request('GET', `/api/workflows/${acceptedDelegation.json().workflowId}`, { cookie: ownerCookie });
+    assert.equal(delegatedWorkflow.statusCode, 200, delegatedWorkflow.body);
+    assert.equal(delegatedWorkflow.json().employee_id, employees[1].id);
+    assert.equal(delegatedWorkflow.json().goal, 'Process the approved $500 refund for case DELEGATED-500 and record the verified outcome.');
+    delegatedCompletion = await waitForWorkflow(ownerCookie, acceptedDelegation.json().workflowId);
+    assert.equal(delegatedCompletion.status, 'completed', delegatedCompletion.error || JSON.stringify(delegatedCompletion));
+    assert.equal(delegatedCompletion.result.verified, true);
+    assert.equal(delegatedCompletion.plan[0].tool, 'payments.refund');
+  } finally {
+    globalThis.fetch = priorDelegationFetch;
+    if (priorDelegationKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorDelegationKey;
+  }
   const employeeMetrics = (await request('GET', '/api/employees', { cookie: ownerCookie })).json();
   const requesterMetrics = employeeMetrics.find((employee) => employee.id === employees[0].id);
   const recipientMetrics = employeeMetrics.find((employee) => employee.id === employees[1].id);
@@ -484,31 +516,59 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
     assert.equal(followupAction.json().employee_id, employees[index].id);
   }
 
-  const actionStarts = await Promise.all(followupActions.map((followupAction) => request('POST', `/api/action-items/${followupAction.json().id}/start`, { cookie: ownerCookie, body: {} })));
-  for (const [index, actionStart] of actionStarts.entries()) {
-    assert.equal(actionStart.statusCode, 202, actionStart.body);
-    assert.equal(actionStart.json().actionItemId, followupActions[index].json().id);
-    assert.equal(actionStart.json().status, 'queued');
-  }
+  const priorFollowupFetch = globalThis.fetch;
+  const priorFollowupKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'offline-followup-workflow-key';
+  globalThis.fetch = async (input, options = {}) => {
+    const endpoint = String(input);
+    if (endpoint.endsWith('/embeddings')) return new Response(JSON.stringify({ data: [{ embedding: Array(1536).fill(0) }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    assert.equal(endpoint, 'https://openrouter.ai/api/v1/chat/completions');
+    const payload = JSON.parse(options.body);
+    const userMessage = payload.messages.find((message) => message.role === 'user')?.content || '';
+    const caseId = userMessage.match(/FOLLOWUP-500-\d+/)?.[0] || 'FOLLOWUP-500-1';
+    const message = payload.messages.some((item) => item.role === 'tool')
+      ? { content: `The simulated refund for ${caseId} was recorded and verified.` }
+      : {
+        content: '',
+        tool_calls: [{ id: `followup_${caseId}`, type: 'function', function: {
+          name: payload.tools.find((item) => item.function.description.includes('simulated customer refund')).function.name,
+          arguments: JSON.stringify({ amount: 500, currency: 'USD', caseId }),
+        } }],
+      };
+    return new Response(JSON.stringify({ model: 'offline-followup-model', choices: [{ message }], usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  let workflows;
+  try {
+    const actionStarts = await Promise.all(followupActions.map((followupAction) => request('POST', `/api/action-items/${followupAction.json().id}/start`, { cookie: ownerCookie, body: {} })));
+    for (const [index, actionStart] of actionStarts.entries()) {
+      assert.equal(actionStart.statusCode, 202, actionStart.body);
+      assert.equal(actionStart.json().actionItemId, followupActions[index].json().id);
+      assert.equal(actionStart.json().status, 'queued');
+    }
 
-  const workflows = await Promise.all(actionStarts.map((actionStart) => waitForWorkflow(ownerCookie, actionStart.json().workflowId)));
-  for (const [index, workflow] of workflows.entries()) {
-    assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
-    assert.equal(workflow.result.verified, true);
-    assert.equal(workflow.plan.length, 1);
-    assert.equal(workflow.plan[0].tool, 'payments.refund');
-    assert.equal(workflow.toolRuns.length, 1);
-    assert.equal(workflow.toolRuns[0].tool, 'payments.refund');
-    assert.equal(workflow.toolRuns[0].status, 'completed');
-    assert.equal(workflow.result.steps[0].output.status, 'simulated');
-    assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
-    assert.equal(workflow.result.steps[0].evidence.amount, 500);
-    assert.equal(workflow.result.steps[0].evidence.caseId, `FOLLOWUP-500-${index + 1}`);
-    const memory = await waitForMemory(ownerCookie, `FOLLOWUP-500-${index + 1}`, employees[index].id, `workflow:${workflow.id}`);
-    assert.equal(memory.kind, 'episodic');
-    assert.equal(memory.title, workflow.goal.slice(0, 160));
-    assert.match(memory.body, /Outcome: verified\./);
-    assert.match(memory.body, new RegExp(`FOLLOWUP-500-${index + 1}`));
+    workflows = await Promise.all(actionStarts.map((actionStart) => waitForWorkflow(ownerCookie, actionStart.json().workflowId)));
+    for (const [index, workflow] of workflows.entries()) {
+      assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
+      assert.equal(workflow.result.verified, true);
+      assert.equal(workflow.plan.length, 1);
+      assert.equal(workflow.plan[0].tool, 'payments.refund');
+      assert.equal(workflow.toolRuns.length, 1);
+      assert.equal(workflow.toolRuns[0].tool, 'payments.refund');
+      assert.equal(workflow.toolRuns[0].status, 'completed');
+      assert.equal(workflow.result.steps[0].output.status, 'simulated');
+      assert.equal(workflow.result.steps[0].evidence.status, 'simulated');
+      assert.equal(workflow.result.steps[0].evidence.amount, 500);
+      assert.equal(workflow.result.steps[0].evidence.caseId, `FOLLOWUP-500-${index + 1}`);
+      const memory = await waitForMemory(ownerCookie, `FOLLOWUP-500-${index + 1}`, employees[index].id, `workflow:${workflow.id}`);
+      assert.equal(memory.kind, 'episodic');
+      assert.equal(memory.title, workflow.goal.slice(0, 160));
+      assert.match(memory.body, /Outcome: verified\./);
+      assert.match(memory.body, new RegExp(`FOLLOWUP-500-${index + 1}`));
+    }
+  } finally {
+    globalThis.fetch = priorFollowupFetch;
+    if (priorFollowupKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorFollowupKey;
   }
 
   const persistedAction = await request('GET', `/api/meetings/${scheduled.json().id}`, { cookie: ownerCookie });
@@ -516,7 +576,7 @@ test('offline hiring, refund probation, deployment, meeting outcome, and tenant 
     const linkedAction = persistedAction.json().actionItems.find((item) => item.id === followupAction.json().id);
     assert.equal(linkedAction.workflow_id, workflows[index].id);
     assert.equal(linkedAction.workflow_status, 'completed');
-    assert.equal(linkedAction.status, 'in_progress');
+    assert.equal(linkedAction.status, 'done');
   }
   const refunds = await request('GET', '/api/refunds', { cookie: ownerCookie });
   assert.equal(refunds.statusCode, 200, refunds.body);
@@ -768,9 +828,17 @@ test('independent evaluator grades a live workflow from verified tool evidence w
     const payload = JSON.parse(options.body);
     models.push(payload.model);
     if (payload.model === 'mock-planner-model') {
+      if (payload.messages.some((message) => message.role === 'tool')) {
+        return new Response(JSON.stringify({
+          model: payload.model,
+          choices: [{ message: { content: 'The simulated refund was recorded and verified.' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      const refundTool = payload.tools.find((tool) => tool.function.description.includes('simulated customer refund'));
       return new Response(JSON.stringify({
         model: payload.model,
-        choices: [{ message: { content: JSON.stringify({ steps: [{ tool: 'payments.refund', input: { amount: 42, currency: 'USD', caseId: 'EVAL-001' }, expectation: 'Read back the simulated refund.' }] }) } }],
+        choices: [{ message: { content: '', tool_calls: [{ id: 'evaluator_refund', type: 'function', function: { name: refundTool.function.name, arguments: JSON.stringify({ amount: 42, currency: 'USD', caseId: 'EVAL-001' }) } }] } }],
         usage: { prompt_tokens: 20, completion_tokens: 8, total_tokens: 28 },
       }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
@@ -804,11 +872,28 @@ test('independent evaluator grades a live workflow from verified tool evidence w
 
     assert.equal(workflow.status, 'completed', workflow.error || JSON.stringify(workflow));
     assert.equal(workflow.result.verified, true);
-    assert.deepEqual(models, ['mock-planner-model', 'mock-independent-grader']);
+    assert.deepEqual(models, ['mock-planner-model', 'mock-planner-model', 'mock-planner-model', 'mock-independent-grader']);
     assert.deepEqual(workflow.result.evaluation, {
       model: 'mock-independent-grader', score: 0.93, passed: true,
       summary: 'The recorded simulated refund matches the task goal.', evaluatedAt: workflow.result.evaluation.evaluatedAt,
     });
+    const snapshotDeadline = Date.now() + 2000;
+    let trace;
+    do {
+      trace = await request('GET', `/api/workflows/${createdWorkflow.json().taskId}/trace`, { cookie });
+      if (trace.json()?.snapshot) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } while (Date.now() < snapshotDeadline);
+    assert.equal(trace.statusCode, 200, trace.body);
+    assert.equal(trace.json().snapshot.version, 1);
+    assert.equal(trace.json().toolRuns.length, 1);
+    assert.ok(trace.json().events.some((event) => event.kind === 'workflow.evaluation.completed'));
+    const stream = await request('GET', `/api/workflows/stream?selectedWorkflowId=${createdWorkflow.json().taskId}`, { cookie });
+    assert.equal(stream.statusCode, 200);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.match(stream.body, /"final":true/);
+    assert.match(stream.body, /"snapshot":\{"version":1,"capturedAt":/);
+    stream.emit('close');
   } finally {
     globalThis.fetch = priorFetch;
     if (priorOpenAiKey === undefined) delete process.env.OPENROUTER_API_KEY;
